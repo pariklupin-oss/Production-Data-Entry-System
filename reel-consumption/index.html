@@ -243,7 +243,7 @@ var API={
   deleteEntry:function(id,pp){return sb("rc_delete_entry",{p_id:id,p_pp:pp})},
   statusList:function(){return sb("rc_status_list",{p_days:2})},
   approveHold:function(ids,pin,mgr){return sb("rc_approve_hold",{p_ids:ids,p_pin:pin,p_manager:mgr})},
-  undoApproval:function(ids){return sb("rc_undo_approval",{p_ids:ids})},
+  undoApproval:function(ids,pin,mgr){return sb("rc_undo_approval",{p_ids:ids,p_pin:pin,p_manager:mgr})},
   searchReels:function(f){return sb("rc_search_reels",{p_gsm:f.gsm,p_bf:f.bf,p_size:f.size,p_shade:f.shade,
     p_wt_min:f.wmin===""?null:Number(f.wmin),p_wt_max:f.wmax===""?null:Number(f.wmax)})},
   report:function(fr,to,g){return sb("rc_erp_cons_report",{p_from:fr||null,p_to:to||null,p_group:g})},
@@ -654,17 +654,21 @@ function renderStatus(){
         '<div class="mut" style="margin-top:4px">Enter approver name + PIN, then tap QC OK on a reel. QC is passed in CPMS, then consumption goes to ERP.</div>';
       if((G.key==="qcpass"||G.key==="ready"||G.key==="wait") && js.some(function(e){return e.qcHold&&e.qcApprovedBy&&e.qcApprovedBy!=="ERP QC"}))
         html+='<div class="row" style="margin-top:8px"><span class="mut" style="flex:1">QC reel sent to ERP by mistake?</span>'+
+          '<input id="umgr_'+esc(pp)+'" placeholder="Approver name" style="flex:1;min-width:110px">'+
+          '<input id="upin_'+esc(pp)+'" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN" style="width:80px">'+
           '<button class="sec" onclick="undoJob(\''+esc(pp)+'\')">Undo (back to QC Hold)</button></div>';
       html+='</div>'});
     html+='</div>'});
   $("stBody").innerHTML=html||'<div class="card mut">Nothing pending.</div>';
-  try{var m=localStorage.getItem("rc_mgr")||"";[].forEach.call(document.querySelectorAll('[id^="mgr_"]'),function(i){i.value=m})}catch(e){}
+  try{var m=localStorage.getItem("rc_mgr")||"";[].forEach.call(document.querySelectorAll('[id^="mgr_"],[id^="umgr_"]'),function(i){i.value=m})}catch(e){}
 }
 function undoJob(pp){
   if(busy)return;
   var ids=STATUS.filter(function(e){return e.pp===pp&&e.status==="Pending"&&e.qcHold&&e.qcApprovedBy&&e.qcApprovedBy!=="ERP QC"}).map(function(e){return e.id});
+  var mgr=(($("umgr_"+pp)||{}).value||"").trim(), pin=(($("upin_"+pp)||{}).value||"").trim();
+  if(!mgr||!pin){toast("Enter approver name + PIN for Undo","bad");return}
   if(!ids.length||!confirm("Move "+ids.length+" QC reel(s) back to QC Hold?"))return;
-  call("undoApproval",[ids],function(r){ toast((r&&r.msg)||"Done",(r&&r.ok)?"ok":"bad"); loadStatus() });
+  call("undoApproval",[ids,pin,mgr],function(r){ toast((r&&r.msg)||"Done",(r&&r.ok)?"ok":"bad"); loadStatus() });
 }
 function approveReel(pp,id){ approveJob(pp,[id]) }
 function approveJob(pp,only){
