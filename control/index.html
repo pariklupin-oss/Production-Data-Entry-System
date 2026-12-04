@@ -97,8 +97,12 @@ function render(){const p=pc();if(!p){$('pcline').innerHTML='<span class="off">N
  const tools=p.tools||[];const run=tools.filter(t=>t.state==='running');
  $('running').innerHTML='<b>Running now:</b> '+(run.map(t=>`<span class="pill">🔵 ${esc(t.name)}</span>`).join('')||'<span class="pill">nothing</span>')+(online?'':'<div class="off" style="margin-top:6px">The PC is not sending updates. Buttons will not work until Control Center runs again.</div>');
  const gs=[...new Set(tools.map(t=>t.group))];const today=iso(new Date());
+ // 04-12-2026: while someone is typing in a box (phone keyboard open), do not rebuild the cards — rebuilding closed the keyboard and moved the cursor.
+ const ae=document.activeElement,typing=ae&&ae.matches&&ae.matches('#groups input[type=text],#groups input[type=date]');
+ if(!typing){
  $('groups').innerHTML=gs.map(g=>`<h2>${esc(g)}</h2>`+tools.filter(t=>t.group===g).map(t=>card(t,online,today)).join('')).join('');
  document.querySelectorAll('[data-k]').forEach(el=>{if(FORM[el.dataset.k]!==undefined){if(el.type==='checkbox')el.checked=FORM[el.dataset.k];else el.value=FORM[el.dataset.k]}});
+ }
  $('cmds').innerHTML=(DATA.cmds||[]).filter(c=>c.host===PC).slice(0,12).map(c=>{const t=tools.find(x=>x.id===c.tool);
   return `<div class="cmd"><b>${esc(t?t.name:c.tool)}</b> · ${esc(c.action)} · ${esc(c.requested_by||'')} · ${new Date(c.requested_at).toLocaleString('en-IN',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}<br><span class="pill">${esc(c.status)}</span> ${esc(c.result||'')}</div>`}).join('')||'<span style="color:var(--mute)">No requests yet</span>';
  if(LOG){const l=(p.logs||{})[LOG];const pre=$('logtext');pre.textContent=l||'(no log yet — it appears after the script starts)';pre.scrollTop=pre.scrollHeight}}
