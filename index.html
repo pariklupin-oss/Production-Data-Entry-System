@@ -93,7 +93,7 @@ input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}i
 </form><div class="sec" id="recent"><h3><i style="background:#2f7df6">🕘</i>Entries of the last 7 days</h3><div id="recentlist" class="muted">Loading…</div></div></section>
 <section id="statusview" class="hidden panel"><h2 class="ptitle">📊 Job status (ERP)</h2>
 <div class="searchbox"><span>🔍</span><input id="ssearch" placeholder="Type JC / WO / customer / PP and press Enter" enterkeyhint="search"></div>
-<div style="display:flex;gap:8px;margin-bottom:10px"><button type="button" class="ghost" id="sprob" style="flex:1">⚠️ Rows needing attention</button><button type="button" class="ghost" id="smgr" style="flex:1">🔑 Manager</button></div>
+<div style="display:flex;gap:8px;margin-bottom:10px"><button type="button" class="ghost" id="sprob" style="flex:1">⚠️ Rows needing attention</button><button type="button" class="ghost" id="shold" style="flex:1">⏸ Hold jobs</button><button type="button" class="ghost" id="smgr" style="flex:1">🔑 Manager</button></div>
 <div id="smgrbar" class="status hidden"></div><div id="slist" class="muted">Search a JC or WO, or tap "Rows needing attention".</div></section></main>
 <dialog id="fixdialog"><div class="dhead"><h2>✏️ Correct entry (Manager)</h2><button type="button" id="fxclose" aria-label="Close">✕</button></div><p id="fxdetail" style="margin:0;padding:12px 16px;background:#fff;font-size:13px;font-weight:600;color:var(--p1)"></p>
 <form id="fixform"><div class="dbody"><div id="fxerror" class="status error hidden"></div><div class="sec"><div class="grid">
@@ -286,7 +286,10 @@ function stRow(r){const d=r.data,box=el('div','prow'),top=el('div','top'),[c,t]=
  return box}
 function stDraw(rows,grouped){const L=$('slist');L.replaceChildren();if(!rows.length){L.textContent='Nothing found.';return}
  const by=new Map();for(const r of rows){const k=r.data['WO No']||'?';if(!by.has(k))by.set(k,[]);by.get(k).push(r)}
- const cards=[];for(const [wo,list] of by){const c=el('div','wo'),d=list[0].data;c.append(el('h3','',wo+' · JC '+(d['JC No']||'')),el('div','muted',(d.Customer||'')+' · '+(d['Model Name']||'')));const oc=el('div','');c.append(oc);cards.push([wo,oc]);for(const r of list)c.append(stRow(r));L.append(c)}
+ const cards=[];for(const [wo,list] of by){const c=el('div','wo'),d=list[0].data;c.append(el('h3','',wo+' · JC '+(d['JC No']||'')),el('div','muted',(d.Customer||'')+' · '+(d['Model Name']||'')));const oc=el('div','');c.append(oc);cards.push([wo,oc]);
+  /* 07-12-2026: HOLD a job that has not started (no entry in any process) — app only, nothing goes to ERP */
+  if(MGR&&list.some(r=>/CORRUGAT/i.test(r.data['Process Name']||''))&&!list.some(r=>Number(r.data['Production Qty']||0)>0)){const hb=el('div','btns'),b=el('button','ghost','⏸ Hold job (Corrugation not started)');b.type='button';b.onclick=()=>holdAct(wo,'HOLD');hb.append(b);c.append(hb)}
+  for(const r of list)c.append(stRow(r));L.append(c)}
  woOpenDecorate(cards)}
 /* 27-11-2026: ERP-closed job card — Manager can open it (Admin PC opens it in ERP, it shows in Job cards, closes again later) */
 async function woOpenDecorate(cards){if(!cards.length)return;let st={};try{st=await sb('pv3_wo_closed_state',{p_wos:cards.map(x=>x[0])})||{}}catch(e){return}
@@ -302,6 +305,20 @@ async function woOpenDecorate(cards){if(!cards.length)return;let st={};try{st=aw
 async function woOpenAct(wo,act){let why='';if(act==='OPEN'){why=(prompt('Open WO '+wo+' in ERP and show it in Job cards.\nWhat change is needed? (reason)')||'').trim();if(why.length<3){message('Reason is required.','error');return}}
  else if(!confirm('Close WO '+wo+' again (ERP Short Close + hide from Job cards)?'))return;
  try{const r=await sb('pv3_mgr_wo_open',{p_pin:MGR.pin,p_wo:wo,p_action:act,p_by:MGR.name,p_reason:why});message((r&&r.message)||'Done.','success');stRedraw()}catch(e){message(e.message,'error')}}
+
+/* 07-12-2026: HOLD jobs — not-started jobs are kept out of Job cards (all processes). App only, never sent to ERP. */
+async function holdAct(wo,act){let why='';if(act==='HOLD'){why=(prompt('Put WO '+wo+' on HOLD?\nAll its processes will be hidden from Job cards until it is opened again.\nReason:')||'').trim();if(why.length<3){message('Reason is required.','error');return}}
+ else if(!confirm('Open WO '+wo+' again? It will show in Job cards.'))return;
+ try{const r=await sb('pv3_mgr_job_hold',{p_pin:MGR.pin,p_wo:wo,p_action:act,p_reason:why,p_by:MGR.name});message((r&&r.message)||'Done.','success');
+  try{if(typeof refreshJobs==='function')refreshJobs()}catch(e){}stRedraw()}catch(e){message(e.message,'error')}}
+$('shold').onclick=async()=>{stLast=$('shold').onclick;const L=$('slist');L.textContent='Loading…';
+ try{const rows=await sb('pv3_hold_list',{})||[];L.replaceChildren();
+  L.append(el('div','kind','⏸ Jobs on HOLD — '+rows.length+(MGR?'':' (turn on 🔑 Manager to open them)')));
+  if(!rows.length){L.append(el('div','muted','No job on hold.'));return}
+  for(const h of rows){const c=el('div','wo');c.append(el('h3','',h.wo+' · JC '+(h.jc||'')),el('div','muted',(h.customer||'')+' · '+(h.model||h.item||'')),
+    el('div','muted','Plan '+(h.plan||'—')+(h.date?' · plan date '+h.date:'')+' · held by '+(h.by||'')+' on '+(h.at||'')+(h.erpClosed?' · 🔒 closed in ERP':'')),el('div','rm','Reason: '+(h.reason||'')));
+   if(MGR){const bt=el('div','btns'),b=el('button','ghost','▶ Open job (show in Job cards)');b.type='button';b.onclick=()=>holdAct(h.wo,'REOPEN');bt.append(b);c.append(bt)}
+   L.append(c)}}catch(e){L.textContent=e.message}};
 function stRedraw(){if(stLast)stLast()}
 async function stSearch(){const q=$('ssearch').value.trim();if(q.length<2){message('Type at least 2 characters.','error');return}
  $('slist').textContent='Searching…';stLast=stSearch;try{const rows=await sb('pv3_status_search',{p_q:q});stDraw(rows||[])}catch(e){$('slist').textContent=e.message}}
