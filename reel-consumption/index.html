@@ -75,7 +75,16 @@
     <button id="navJobs" class="on" onclick="showTab('jobs')">Jobs</button>
     <button id="navStatus" class="sec" onclick="showTab('status')">Status</button>
     <button id="navReport" class="sec" onclick="showTab('report')">Report</button>
+    <button id="navAudit" class="sec" onclick="showTab('audit')">Stock Audit</button>
   </div>
+  <section id="auditView" style="display:none">
+    <div class="steps" style="margin-bottom:8px">
+      <button id="auCount" class="on" onclick="auMode('count')">Count</button>
+      <button id="auList" class="sec" onclick="auMode('list')">Count list</button>
+      <button id="auRec" class="sec" onclick="auMode('rec')">Reconcile</button>
+    </div>
+    <div id="auBody"></div>
+  </section>
   <section id="reportView" style="display:none">
     <div class="steps" style="margin-bottom:8px">
       <button id="rpModeRange" class="on" onclick="rpMode('range')">Date range</button>
@@ -249,6 +258,10 @@ var API={
   report:function(fr,to,g){return sb("rc_erp_cons_report",{p_from:fr||null,p_to:to||null,p_group:g})},
   jobReels:function(wo){return sb("rc_job_reels",{p_wo:wo})},
   woFlags:function(wos){return sb("rc_wo_flags",{p_wos:wos})},
+  auditLookup:function(by,v){return sb("rc_audit_lookup",{p_by:by,p_value:v})},
+  auditSave:function(p){return sb("rc_audit_save",{p:p})},
+  auditList:function(f,t,s,q){return sb("rc_audit_list",{p_from:f||null,p_to:t||null,p_status:s||null,p_q:q||null})},
+  auditReconcile:function(f,t,l){return sb("rc_audit_reconcile",{p_from:f||null,p_to:t||null,p_loc:l||null})},
   daily:function(d){return sb("rc_daily_report",{p_day:d||null})}
 };
 function call(fn,args,cb){busy=true;
@@ -386,9 +399,11 @@ function doUnmerge(){
 function back(){ job=null; $("jobView").style.display="none"; $("listView").style.display="block"; loadJobs() }
 function showTab(t){
   $("navJobs").className=t==="jobs"?"on":"sec"; $("navStatus").className=t==="status"?"on":"sec";
-  $("navReport").className=t==="report"?"on":"sec";
+  $("navReport").className=t==="report"?"on":"sec"; $("navAudit").className=t==="audit"?"on":"sec";
   $("statusView").style.display=t==="status"?"block":"none";
   $("reportView").style.display=t==="report"?"block":"none";
+  $("auditView").style.display=t==="audit"?"block":"none"; AU.on=(t==="audit");
+  if(t==="audit") auMode(AU.mode||"count");
   $("listView").style.display=(t==="jobs"&&!job)?"block":"none";
   $("jobView").style.display=(t==="jobs"&&job)?"block":"none";
   if(t==="status") loadStatus();
@@ -545,6 +560,147 @@ function toggleJobReels(tr,wo){
     .catch(function(e){ d.firstChild.innerHTML='<span style="color:#ffb3ad">'+esc(e&&e.message?e.message:String(e))+'</span>' });
 }
 
+/* ---------- Stock Audit (purani Reel Stock Audit app, ab SQL par: rc_physical_count) ----------
+   ERP stock = rc_reel_stock (roz 7 PM sync). Live CPMS check / ERP adjustment push yahan NAHI hai. */
+var AU={on:false,mode:"count",by:"Reel No",found:null,lastQ:"",listF:"",listQ:"",recLoc:""};
+var AU_SEL='style="width:100%;font:inherit;padding:12px;border-radius:10px;background:#0c131b;color:var(--text);border:1px solid var(--line)"';
+function auPill(s){var c=s==="OK"?"ok":s==="CHECK"?"bad":s==="EXTRA"?"warn":"";return '<span class="pill '+c+'">'+esc(s||"")+'</span>'}
+function auKg(v){return v==null||v===""?"-":kg(v)}
+function auToday(){var d=new Date();return ymd(d)}
+function auMode(m){
+  AU.mode=m; ["count","list","rec"].forEach(function(k){var b=$({count:"auCount",list:"auList",rec:"auRec"}[k]); if(b) b.className=k===m?"on":"sec"});
+  if(m==="count") auDrawCount(); else if(m==="list") auDrawList(); else auDrawRec();
+}
+/* ---- Count ---- */
+function auDrawCount(){
+  var counter=""; try{counter=localStorage.getItem("au_counter")||opName()}catch(e){counter=opName()}
+  var loc=""; try{loc=localStorage.getItem("au_loc")||""}catch(e){}
+  var f=AU.found, h='<div class="card"><div class="row" style="flex-wrap:wrap">'+
+    '<select id="auBy" '+AU_SEL.replace('width:100%','width:auto')+' onchange="AU.by=this.value"><option'+(AU.by==="Reel No"?' selected':'')+'>Reel No</option><option'+(AU.by==="Mill No"?' selected':'')+'>Mill No</option></select>'+
+    '<input id="auIn" inputmode="text" placeholder="Reel / Mill No" style="flex:1;min-width:120px" value="'+esc(AU.lastQ)+'" onkeydown="if(event.key===\'Enter\')auFind()">'+
+    '<button class="sec" onclick="openScanner()">&#128247; Scan</button><button onclick="auFind()">Find</button></div>'+
+    '<div class="mut" style="margin-top:6px">ERP stock from daily sync (7 PM)'+(f&&f.stockAt?' &middot; last synced '+esc(f.stockAt):'')+'</div></div>';
+  if(f){
+    if(f.found){
+      h+='<div class="card"><div><b style="font-size:20px">Reel '+esc(f.reelNo)+'</b> <span class="mut">mill '+esc(f.millNo||"-")+'</span> <span class="pill">'+esc(f.type||"")+'</span></div>'+
+        '<div class="mut">'+esc(f.gsm||"")+' GSM / '+esc(f.bf||"")+' BF / '+esc(f.size||"")+' cm / '+esc(f.shade||"")+(f.supplier?' &middot; '+esc(f.supplier):'')+'</div>'+
+        '<div style="margin-top:6px">ERP weight: <b style="font-size:20px">'+auKg(f.erpWt)+' kg</b></div>';
+    } else {
+      h+='<div class="card" style="border-color:#5a3d0a"><b style="color:#ffd58a">Not in ERP stock &mdash; will be saved as EXTRA</b>'+
+        '<div class="mut">'+esc(AU.by)+': '+esc(AU.lastQ)+'. Fill type and specification.</div>'+
+        '<div class="grid" style="margin-top:8px;grid-template-columns:1fr 1fr">'+
+        '<select id="auType" '+AU_SEL+'><option value="">Type</option><option>Full</option><option>Bit</option></select>'+
+        '<input id="auGsm" inputmode="numeric" placeholder="GSM"><input id="auBf" inputmode="numeric" placeholder="BF">'+
+        '<input id="auSize" inputmode="numeric" placeholder="Size (cm)"><input id="auShade" placeholder="Shade (NATURAL / GOLDEN…)" style="grid-column:1/-1"></div>';
+    }
+    if(f.last) h+='<div class="mut" style="margin-top:6px;color:#ffd58a">Last counted '+esc(f.last.date)+': '+auKg(f.last.wt)+' kg '+auPill(f.last.status)+' by '+esc(f.last.by||"")+' at '+esc(f.last.loc||"")+'</div>';
+    h+='<div style="margin-top:10px"><label class="mut">Physical weight (kg)<input id="auWt" inputmode="decimal" placeholder="e.g. 845" oninput="auPreview()"></label>'+
+      '<div id="auPrev" style="margin:6px 0;min-height:22px"></div>'+
+      '<div class="grid" style="grid-template-columns:1fr 1fr"><label class="mut">Location<input id="auLoc" list="auLocs" value="'+esc(loc)+'" placeholder="Boardline / FG Area…"></label>'+
+      '<label class="mut">Counter name<input id="auCounter" value="'+esc(counter)+'"></label></div><datalist id="auLocs">'+(AU.locs||[]).map(function(l){return '<option value="'+esc(l)+'">'}).join("")+'</datalist>'+
+      '<button style="width:100%;margin-top:10px" onclick="auSave(false)">Save count</button></div></div>';
+  }
+  if(AU.saved) h+='<div class="card">'+AU.saved+'</div>';
+  $("auBody").innerHTML=h;
+  if(!f){var i=$("auIn"); if(i) i.focus()}
+  if(!AU.locs) API.auditList(auToday(),auToday(),"","").then(function(r){AU.locs=r.locations||[];AU.counters=r.counters||[]; var d=$("auLocs"); if(d) d.innerHTML=AU.locs.map(function(l){return '<option value="'+esc(l)+'">'}).join("")}).catch(function(){});
+}
+function auPreview(){
+  var f=AU.found, w=parseFloat(($("auWt")||{}).value), p=$("auPrev"); if(!p) return;
+  if(!f||isNaN(w)){p.innerHTML="";return}
+  if(!f.found){p.innerHTML=auPill("EXTRA");return}
+  var e=Number(f.erpWt)||0, d=w-e, tol=Math.max(2,e*0.01);
+  p.innerHTML=auPill(Math.abs(d)<=tol?"OK":"CHECK")+' <span class="mut">diff '+(d>0?'+':'')+kg(d)+' kg (tolerance &plusmn;'+kg(tol)+')</span>';
+}
+function auFind(){
+  var v=($("auIn")||{}).value; v=String(v||"").trim(); if(!v){toast("Enter or scan Reel / Mill No","bad");return}
+  AU.by=($("auBy")||{}).value||AU.by; AU.lastQ=v; AU.saved="";
+  API.auditLookup(AU.by,v).then(function(r){AU.found=r; auDrawCount(); var w=$("auWt"); if(w) w.focus()})
+    .catch(function(e){toast(e&&e.message?e.message:String(e),"bad")});
+}
+function auSave(recount){
+  if(busy)return; var f=AU.found; if(!f)return;
+  var p={searchBy:AU.by,value:AU.lastQ,physicalWt:($("auWt").value||"").trim(),location:$("auLoc").value.trim(),counter:$("auCounter").value.trim(),recount:!!recount};
+  if(p.physicalWt===""){toast("Enter physical weight","bad");$("auWt").focus();return}
+  if(!p.location){toast("Enter location","bad");$("auLoc").focus();return}
+  if(!p.counter){toast("Enter counter name","bad");$("auCounter").focus();return}
+  if(!f.found){p.type=$("auType").value;p.gsm=$("auGsm").value.trim();p.bf=$("auBf").value.trim();p.size=$("auSize").value.trim();p.shade=$("auShade").value.trim().toUpperCase()}
+  try{localStorage.setItem("au_counter",p.counter);localStorage.setItem("au_loc",p.location)}catch(e){}
+  busy=true;
+  API.auditSave(p).then(function(r){busy=false;
+    if(r&&r.dup&&!recount){ if(confirm(r.msg+"\n\nCount this reel again?")) auSave(true); return }
+    if(!r||!r.ok){toast((r&&r.msg)||"Failed","bad");return}
+    toast(r.msg,r.status==="CHECK"?"bad":"ok");
+    AU.saved='Saved: <b>'+esc(f.found?f.reelNo:AU.lastQ)+'</b> &middot; '+esc(p.physicalWt)+' kg '+auPill(r.status)+
+      (r.erpWt!=null?' <span class="mut">ERP '+auKg(r.erpWt)+' kg &middot; diff '+(r.diff>0?'+':'')+kg(r.diff)+' kg</span>':'')+
+      '<div class="mut">Next reel: scan or type above.</div>';
+    if(AU.locs&&AU.locs.indexOf(p.location)<0) AU.locs.push(p.location);
+    AU.found=null; AU.lastQ=""; auDrawCount();
+  }).catch(function(e){busy=false;toast(e&&e.message?e.message:String(e),"bad")});
+}
+/* ---- Count list ---- */
+function auDrawList(){
+  if(!AU.lf){AU.lf=auToday();AU.lt=auToday()}
+  $("auBody").innerHTML='<div class="card"><div class="grid" style="grid-template-columns:1fr 1fr">'+
+    '<label class="mut" style="min-width:0">From<input id="auLf" type="date" value="'+AU.lf+'" style="min-width:0"></label>'+
+    '<label class="mut" style="min-width:0">To<input id="auLt" type="date" value="'+AU.lt+'" style="min-width:0"></label></div>'+
+    '<div class="row" style="margin-top:8px;flex-wrap:wrap">'+["","OK","CHECK","EXTRA"].map(function(s){return '<button class="'+(AU.listF===s?'':'sec')+'" onclick="AU.listF=\''+s+'\';auLoadList()">'+(s||"All")+'</button>'}).join("")+
+    '<input id="auLq" placeholder="Search reel / mill / location / counter" value="'+esc(AU.listQ)+'" style="flex:1;min-width:140px" onkeydown="if(event.key===\'Enter\')auLoadList()">'+
+    '<button onclick="auLoadList()">Show</button></div></div><div id="auListOut"><div class="card mut">Loading...</div></div>';
+  auLoadList();
+}
+function auLoadList(){
+  var lf=$("auLf"),lt=$("auLt"),lq=$("auLq"); if(lf)AU.lf=lf.value; if(lt)AU.lt=lt.value; if(lq)AU.listQ=lq.value.trim();
+  [].forEach.call(document.querySelectorAll("#auBody .row button"),function(b){var s=b.textContent==="All"?"":b.textContent; if(b.textContent!=="Show") b.className=AU.listF===s?"":"sec"});
+  var o=$("auListOut"); if(o) o.innerHTML='<div class="card mut">Loading...</div>';
+  API.auditList(AU.lf,AU.lt,AU.listF,AU.listQ).then(function(r){
+    AU.locs=r.locations||AU.locs; var S=r.summary||{}, rows=r.rows||[];
+    var h='<div class="card"><div class="row" style="gap:14px;flex-wrap:wrap"><div><div class="mut">Counted</div><b style="font-size:22px">'+(S.rows||0)+'</b></div>'+
+      '<div><div class="mut">OK</div><b style="font-size:22px;color:#9be9a8">'+(S.ok||0)+'</b></div><div><div class="mut">CHECK</div><b style="font-size:22px;color:#ffb3ad">'+(S.check||0)+'</b></div>'+
+      '<div><div class="mut">EXTRA</div><b style="font-size:22px;color:#ffd58a">'+(S.extra||0)+'</b></div></div>'+
+      '<div class="mut" style="margin-top:4px">Physical '+kg(S.physKg)+' kg &middot; ERP '+kg(S.erpKg)+' kg'+(rows.length>=1000?' &middot; showing latest 1000':'')+'</div></div>';
+    h+='<div class="card">'+(rows.length?rows.map(function(x){
+      return '<div style="padding:8px 0;border-top:1px solid var(--line)"><b>'+esc(x.reelNo||x.millNo||"")+'</b> <span class="mut">'+(x.millNo&&x.reelNo?'mill '+esc(x.millNo)+' &middot; ':'')+esc(x.type||"")+'</span> '+auPill(x.status)+
+        '<br><span class="mut">'+esc(x.date)+' '+esc(x.time)+' &middot; '+esc(x.loc)+' &middot; '+esc(x.by)+(x.src==="sheet"?' &middot; (old sheet)':'')+(x.note==="recount"?' &middot; recount':'')+'</span>'+
+        '<br>Physical <b>'+auKg(x.phys)+' kg</b>'+(x.erp!=null?' &middot; ERP '+auKg(x.erp)+' kg &middot; diff <b>'+(x.diff>0?'+':'')+kg(x.diff)+'</b>':'')+
+        (x.spec?' <span class="mut">&middot; '+esc(x.spec)+'</span>':'')+'</div>'}).join(""):'<span class="mut">No counts in this range.</span>')+'</div>';
+    $("auListOut").innerHTML=h;
+  }).catch(function(e){var o=$("auListOut"); if(o) o.innerHTML='<div class="card" style="color:#ffb3ad">'+esc(e&&e.message?e.message:String(e))+'</div>'});
+}
+/* ---- Reconcile ---- */
+function auDrawRec(){
+  if(!AU.rf){var d=new Date();d.setDate(d.getDate()-30);AU.rf=ymd(d);AU.rt=auToday()}
+  $("auBody").innerHTML='<div class="card"><div class="grid" style="grid-template-columns:1fr 1fr">'+
+    '<label class="mut" style="min-width:0">From<input id="auRf" type="date" value="'+AU.rf+'" style="min-width:0"></label>'+
+    '<label class="mut" style="min-width:0">To<input id="auRt" type="date" value="'+AU.rt+'" style="min-width:0"></label>'+
+    '<label class="mut" style="grid-column:1/-1">Location<select id="auRl" '+AU_SEL+'><option value="">All locations</option>'+(AU.locs||[]).map(function(l){return '<option'+(AU.recLoc===l?' selected':'')+'>'+esc(l)+'</option>'}).join("")+'</select></label></div>'+
+    '<button style="width:100%;margin-top:8px" onclick="auLoadRec()">Reconcile</button>'+
+    '<div class="mut" style="margin-top:6px">Each reel\'s latest count in this range vs ERP weight at count time. "Not counted" = reels in today\'s ERP stock (Full / Part) without a count in this range.</div></div><div id="auRecOut"></div>';
+  auLoadRec();
+}
+function auLoadRec(){
+  AU.rf=$("auRf").value; AU.rt=$("auRt").value; AU.recLoc=$("auRl").value;
+  $("auRecOut").innerHTML='<div class="card mut">Loading...</div>';
+  API.auditReconcile(AU.rf,AU.rt,AU.recLoc).then(function(r){
+    var C=r.counted||{}, B=r.byStatus||{}, N=r.notCounted||{}, iss=r.issues||[], nl=r.notCountedList||[];
+    var row=function(s){var x=B[s]||{};return '<tr><td>'+auPill(s)+'</td><td>'+(x.reels||0)+'</td><td>'+kg(x.physKg||0)+'</td><td>'+(s==="EXTRA"?'-':kg(x.erpKg||0))+'</td><td>'+(s==="EXTRA"?'-':kg(x.diffKg||0))+'</td></tr>'};
+    var h='<div class="card"><b>Reconcile</b> <span class="mut">'+esc(AU.rf)+' to '+esc(AU.rt)+(AU.recLoc?' &middot; '+esc(AU.recLoc):'')+(r.stockAt?' &middot; ERP stock '+esc(r.stockAt):'')+'</span>'+
+      '<table class="rep" style="margin-top:6px"><tr><th>Status</th><th>Reels</th><th>Physical kg</th><th>ERP kg</th><th>Diff kg</th></tr>'+
+      row("OK")+row("CHECK")+row("EXTRA")+
+      '<tr><td><b>Counted</b></td><td><b>'+(C.reels||0)+'</b></td><td><b>'+kg(C.physKg||0)+'</b></td><td><b>'+kg(C.erpKg||0)+'</b></td><td><b>'+kg(C.diffKg||0)+'</b></td></tr>'+
+      '<tr><td><span class="pill">Not counted</span></td><td>'+(N.reels||0)+'</td><td>-</td><td>'+kg(N.kg||0)+'</td><td>-</td></tr></table>'+
+      '<div class="mut" style="margin-top:4px">Not counted: '+(N.full||0)+' Full + '+(N.part||0)+' Part reels in ERP stock.</div></div>';
+    if((r.byLocation||[]).length) h+='<div class="card"><b>By location</b><table class="rep"><tr><th>Location</th><th>Reels</th><th>OK</th><th>CHECK</th><th>EXTRA</th><th>kg</th></tr>'+
+      r.byLocation.map(function(x){return '<tr><td>'+esc(x.loc)+'</td><td>'+x.reels+'</td><td>'+x.ok+'</td><td>'+x.check+'</td><td>'+x.extra+'</td><td>'+kg(x.physKg)+'</td></tr>'}).join("")+'</table></div>';
+    h+='<div class="card"><b>CHECK / EXTRA reels ('+iss.length+')</b>'+(iss.length?iss.map(function(x){
+      return '<div style="padding:7px 0;border-top:1px solid var(--line)"><b>'+esc(x.reelNo||x.millNo||"")+'</b> '+auPill(x.status)+' <span class="mut">'+esc(x.date)+' &middot; '+esc(x.loc)+' &middot; '+esc(x.by)+'</span><br>'+
+        'Physical <b>'+auKg(x.phys)+'</b>'+(x.erp!=null?' &middot; ERP '+auKg(x.erp)+' &middot; diff <b>'+(x.diff>0?'+':'')+kg(x.diff)+'</b>':'')+(x.spec?' <span class="mut">&middot; '+esc(x.spec)+'</span>':'')+'</div>'}).join(""):'<div class="mut">None &#10004;</div>')+'</div>';
+    h+='<div class="card"><b>Not counted (top '+nl.length+' by weight)</b> <button class="sec" style="padding:4px 10px" onclick="var e=$(\'auNc\');e.style.display=e.style.display===\'none\'?\'block\':\'none\'">Show / hide</button>'+
+      '<div id="auNc" style="display:none">'+nl.map(function(x){return '<div style="padding:6px 0;border-top:1px solid var(--line)">'+esc(x.reelNo)+' <span class="mut">mill '+esc(x.millNo||"-")+' &middot; '+esc(x.type)+' &middot; '+esc(x.spec||"")+'</span> &middot; <b>'+kg(x.wt)+' kg</b></div>'}).join("")+'</div></div>';
+    $("auRecOut").innerHTML=h;
+  }).catch(function(e){$("auRecOut").innerHTML='<div class="card" style="color:#ffb3ad">'+esc(e&&e.message?e.message:String(e))+'</div>'});
+}
+
 /* ---------- QR / barcode scanner (same library + parsing as Reel Stock app) ---------- */
 var qrScanner=null, qrRunning=false;
 function normalizeScannedCode(raw){
@@ -577,6 +733,7 @@ async function onScan(text){
   var p=normalizeScannedCode(text);
   if(!p.ok){ $("scanNote").textContent=p.message; return }
   await closeScanner();
+  if(AU.on){ var a=$("auIn"); if(a){ a.value=p.value; toast("Scanned: "+p.value,"ok"); auFind() } return }
   var i=$("reelIn"); if(!i){ toast("Scanned "+p.value+" — open a ply (Load reel) first","bad"); return }
   i.value=p.value; toast("Scanned: "+p.value,"ok"); findReel();
 }
