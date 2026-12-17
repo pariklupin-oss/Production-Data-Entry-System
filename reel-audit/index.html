@@ -70,6 +70,13 @@
   <button id="installBtn" class="sec" style="display:none" onclick="installApp()">Install app</button>
 </header>
 <main>
+  <div class="steps" id="appNav" style="margin-bottom:10px">
+    <button id="nvAudit" class="on" onclick="appTab('audit')">Stock Audit</button>
+    <button id="nvEntry" class="sec" onclick="appTab('entry')">Reel Consumption</button>
+  </div>
+  <section id="entryView" style="display:none;margin:0 -16px">
+    <iframe id="entryFrame" title="Reel Consumption" allow="camera; clipboard-write" style="width:100%;height:calc(100vh - 150px);min-height:520px;border:0;display:block;background:#0f1720"></iframe>
+  </section>
   <section id="auditView">
     <div class="steps" style="margin-bottom:8px">
       <button id="auCount" class="on" onclick="auMode('count')">Count</button>
@@ -305,7 +312,16 @@ window.addEventListener("appinstalled",function(){installEvt=null;$("installBtn"
 function installApp(){ if(!installEvt)return; installEvt.prompt();
   installEvt.userChoice.finally(function(){installEvt=null;$("installBtn").style.display="none"}) }
 document.addEventListener("click",function(e){var i=e.target; if(i&&i.type==="date"){try{if(i.showPicker)i.showPicker()}catch(x){}}});
+/* Reel Consumption = wahi Reel Entry app (../reel-consumption/), alag copy nahi */
+var ENTRY_URL="../reel-consumption/";
+function appTab(t){
+  $("nvAudit").className=t==="audit"?"on":"sec"; $("nvEntry").className=t==="entry"?"on":"sec";
+  $("auditView").style.display=t==="audit"?"block":"none"; $("entryView").style.display=t==="entry"?"block":"none";
+  AU.on=(t==="audit"); if(t==="entry"){var f=$("entryFrame"); if(!f.getAttribute("src")) f.src=ENTRY_URL}
+  try{localStorage.setItem("ra_tab",t)}catch(e){}
+}
 AU.on=true; auMode("count");
+try{if(localStorage.getItem("ra_tab")==="entry")appTab("entry")}catch(e){}
 </script>
 </body>
 </html>
