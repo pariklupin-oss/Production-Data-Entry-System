@@ -322,6 +322,11 @@ function appTab(t){
 }
 AU.on=true; auMode("count");
 try{if(localStorage.getItem("ra_tab")==="entry")appTab("entry")}catch(e){}
+/* AUTO_SCAN: Apps Script wali Reel Stock app (iframe me camera block) ka Scan button yahan ?scan=1 ke saath bhejta hai */
+(function(){try{var q=new URLSearchParams(location.search); if(q.get("scan")!=="1")return;
+  appTab("audit"); AU.by=(q.get("by")==="Mill No")?"Mill No":"Reel No"; auMode("count");
+  var b=$("auBy"); if(b)b.value=AU.by; setTimeout(function(){openScanner()},300);
+  history.replaceState(null,"",location.pathname);}catch(e){}})();
 </script>
 </body>
 </html>
