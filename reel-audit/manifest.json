@@ -1,0 +1,17 @@
+{
+  "id": "./",
+  "name": "Reel Stock Audit",
+  "short_name": "Reel Audit",
+  "description": "Physical reel stock count and ERP reconcile",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0f1720",
+  "theme_color": "#1f5fa8",
+  "icons": [
+    {"src": "ra-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "ra-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "ra-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}

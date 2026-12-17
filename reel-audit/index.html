@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Reel Stock Audit</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#1f5fa8">
+<link rel="icon" type="image/png" sizes="192x192" href="ra-icon-192.png">
+<link rel="apple-touch-icon" href="ra-apple-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Reel Audit">
+<script>if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js",{scope:"./"}).catch(function(){});</script>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>
+  :root{--bg:#0f1720;--card:#18232f;--line:#2b3a4a;--text:#e8eef5;--mut:#93a4b6;
+        --acc:#19b394;--warn:#f0a030;--bad:#e5534b}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:17px/1.4 system-ui,Segoe UI,Roboto,sans-serif}
+  header{background:#1f5fa8;padding:12px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+  header h1{font-size:19px;margin:0;flex:1}
+  header input{width:150px}
+  main{padding:12px 16px;max-width:760px;margin:auto}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:12px}
+  input,button{font:inherit;border-radius:10px;border:1px solid var(--line);padding:12px;background:#0c131b;color:var(--text)}
+  input{width:100%}
+  button{background:var(--acc);border:none;color:#04241d;font-weight:700;cursor:pointer;white-space:nowrap}
+  button.sec{background:#2b3a4a;color:var(--text);font-weight:500}
+  button.del{background:transparent;color:var(--bad);padding:6px 10px}
+  button:disabled{opacity:.5}
+  .job{display:flex;justify-content:space-between;gap:8px;padding:12px 8px;border-bottom:1px solid var(--line);cursor:pointer}
+  .job:hover{background:#1f2d3b}
+  .mut{color:var(--mut);font-size:14px}
+  .pill{display:inline-block;white-space:nowrap;padding:3px 9px;border-radius:99px;font-size:13px;background:#2b3a4a}
+  .pill.merged{background:#3b2a5c;color:#d7c6ff}
+  .pill.erpd{background:#123b66;color:#a9d4ff}
+  .pill.ok{background:#1d4d2b;color:#9be9a8}.pill.warn{background:#5a3d0a;color:#ffd58a}.pill.bad{background:#5a1d1d;color:#ffb3ad}
+  .row{display:flex;gap:8px;align-items:center}
+  .slot{border:2px solid var(--line);border-radius:12px;padding:12px;margin-bottom:12px}
+  .slot.active{border-color:var(--acc);background:#132b27}
+  .slot h3{margin:0 0 6px;font-size:18px;display:flex;justify-content:space-between;align-items:center}
+  .num{display:inline-flex;width:30px;height:30px;border-radius:50%;background:#2b3a4a;align-items:center;justify-content:center;margin-right:8px}
+  .slot.active .num{background:var(--acc);color:#04241d}
+  .reel{background:#0c131b;border-radius:10px;padding:10px;margin-top:8px}
+  .find{margin-top:8px;padding:10px;border-radius:10px;background:#0c131b;border:1px dashed var(--line)}
+  .steps{display:flex;gap:8px;margin-bottom:12px}
+  .steps button{flex:1}
+  .steps button.on{background:var(--acc);color:#04241d}
+  .scanner{position:fixed;inset:0;background:rgba(4,10,16,.85);display:none;align-items:flex-end;justify-content:center;z-index:20;padding:10px}
+  .scanner.show{display:flex}
+  .scanner .sheet{width:min(100%,560px);background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px}
+  #qrReader{width:100%;min-height:240px;background:#000;border-radius:10px;overflow:hidden}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  table.rep{width:100%;border-collapse:collapse;font-size:15px}
+  table.rep th,table.rep td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:right}
+  table.rep th:first-child,table.rep td:first-child{text-align:left}
+  table.rep th{color:var(--mut);font-weight:600}
+  input[type=date]{color-scheme:dark;cursor:pointer}
+  input[type=date]::-webkit-calendar-picker-indicator{filter:invert(1);opacity:.9;cursor:pointer;width:22px;height:22px}
+  .srow{padding:9px 6px;border-bottom:1px solid var(--line);cursor:pointer}
+  .srow:hover{background:#1f2d3b}
+  #msg{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);padding:12px 18px;border-radius:10px;display:none;max-width:92%;z-index:9}
+</style>
+</head>
+<body>
+<header>
+  <img src="ra-icon-192.png" alt="" width="32" height="32" style="border-radius:8px">
+  <h1>Reel Stock Audit</h1>
+  <button id="installBtn" class="sec" style="display:none" onclick="installApp()">Install app</button>
+</header>
+<main>
+  <section id="auditView">
+    <div class="steps" style="margin-bottom:8px">
+      <button id="auCount" class="on" onclick="auMode('count')">Count</button>
+      <button id="auList" class="sec" onclick="auMode('list')">Count list</button>
+      <button id="auRec" class="sec" onclick="auMode('rec')">Reconcile</button>
+    </div>
+    <div id="auBody"></div>
+  </section>
+</main>
+<div id="msg"></div>
+<div id="scanner" class="scanner" aria-hidden="true">
+  <div class="sheet">
+    <div class="row" style="justify-content:space-between;margin-bottom:8px">
+      <b>Scan Reel QR / Barcode</b>
+      <button class="sec" onclick="closeScanner()">&times;</button>
+    </div>
+    <div id="qrReader"></div>
+    <div class="mut" id="scanNote" style="margin-top:8px">Point the camera at the reel QR / barcode. Reel No or Mill No is filled and searched automatically.</div>
+  </div>
+</div>
+
+<script>
+/* Reel Stock Audit — alag installable app. Logic Reel Entry app (reel-consumption) ke "Stock Audit" tab jaisa hi;
+   data Supabase rc_physical_count / rc_reel_stock (roz 7 PM sync). Live CPMS check / ERP adjustment yahan nahi. */
+var busy=false;
+function $(id){return document.getElementById(id)}
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
+function toast(t,kind){var m=$("msg");m.textContent=t;m.style.display="block";
+  m.style.background=kind==="bad"?"#7a2420":kind==="ok"?"#1d5a30":"#3a4a5a";
+  clearTimeout(m._t);m._t=setTimeout(function(){m.style.display="none"},4500)}
+var SB_URL="https://axgyeppfrcmhwrpxztvv.supabase.co";
+var SB_KEY="sb_publishable_fVX7S1YB3Zank8FTUmlpXg_v0nkwLCT";   // publishable key only. Never a secret key.
+async function sb(fn,body){
+  var ctl=new AbortController(),t=setTimeout(function(){ctl.abort()},25000);
+  try{var r=await fetch(SB_URL+"/rest/v1/rpc/"+fn,{method:"POST",signal:ctl.signal,
+      headers:{apikey:SB_KEY,Authorization:"Bearer "+SB_KEY,"Content-Type":"application/json"},body:JSON.stringify(body||{})});
+    var txt=await r.text(),j=null;try{j=txt?JSON.parse(txt):null}catch(e){}
+    if(!r.ok)throw Error((j&&(j.message||j.hint))||("Server error "+r.status));return j}
+  catch(e){if(e.name==="AbortError")throw Error("Internet is slow, please try again.");
+    if(e instanceof TypeError)throw Error("Could not connect to the server. Check internet.");throw e}
+  finally{clearTimeout(t)}}
+function kg(v){return (Number(v)||0).toLocaleString("en-IN",{maximumFractionDigits:1})}
+function ymd(d){return d.getFullYear()+"-"+("0"+(d.getMonth()+1)).slice(-2)+"-"+("0"+d.getDate()).slice(-2)}
+function opName(){try{return localStorage.getItem("au_counter")||""}catch(e){return ""}}
+var API={
+  auditLookup:function(by,v){return sb("rc_audit_lookup",{p_by:by,p_value:v})},
+  auditSave:function(p){return sb("rc_audit_save",{p:p})},
+  auditList:function(f,t,s,q){return sb("rc_audit_list",{p_from:f||null,p_to:t||null,p_status:s||null,p_q:q||null})},
+  auditReconcile:function(f,t,l){return sb("rc_audit_reconcile",{p_from:f||null,p_to:t||null,p_loc:l||null})}
+};
+/* ---------- Stock Audit (purani Reel Stock Audit app, ab SQL par: rc_physical_count) ----------
+   ERP stock = rc_reel_stock (roz 7 PM sync). Live CPMS check / ERP adjustment push yahan NAHI hai. */
+var AU={on:false,mode:"count",by:"Reel No",found:null,lastQ:"",listF:"",listQ:"",recLoc:""};
+var AU_SEL='style="width:100%;font:inherit;padding:12px;border-radius:10px;background:#0c131b;color:var(--text);border:1px solid var(--line)"';
+function auPill(s){var c=s==="OK"?"ok":s==="CHECK"?"bad":s==="EXTRA"?"warn":"";return '<span class="pill '+c+'">'+esc(s||"")+'</span>'}
+function auKg(v){return v==null||v===""?"-":kg(v)}
+function auToday(){var d=new Date();return ymd(d)}
+function auMode(m){
+  AU.mode=m; ["count","list","rec"].forEach(function(k){var b=$({count:"auCount",list:"auList",rec:"auRec"}[k]); if(b) b.className=k===m?"on":"sec"});
+  if(m==="count") auDrawCount(); else if(m==="list") auDrawList(); else auDrawRec();
+}
+/* ---- Count ---- */
+function auDrawCount(){
+  var counter=""; try{counter=localStorage.getItem("au_counter")||opName()}catch(e){counter=opName()}
+  var loc=""; try{loc=localStorage.getItem("au_loc")||""}catch(e){}
+  var f=AU.found, h='<div class="card"><div class="row" style="flex-wrap:wrap">'+
+    '<select id="auBy" '+AU_SEL.replace('width:100%','width:auto')+' onchange="AU.by=this.value"><option'+(AU.by==="Reel No"?' selected':'')+'>Reel No</option><option'+(AU.by==="Mill No"?' selected':'')+'>Mill No</option></select>'+
+    '<input id="auIn" inputmode="text" placeholder="Reel / Mill No" style="flex:1;min-width:120px" value="'+esc(AU.lastQ)+'" onkeydown="if(event.key===\'Enter\')auFind()">'+
+    '<button class="sec" onclick="openScanner()">&#128247; Scan</button><button onclick="auFind()">Find</button></div>'+
+    '<div class="mut" style="margin-top:6px">ERP stock from daily sync (7 PM)'+(f&&f.stockAt?' &middot; last synced '+esc(f.stockAt):'')+'</div></div>';
+  if(f){
+    if(f.found){
+      h+='<div class="card"><div><b style="font-size:20px">Reel '+esc(f.reelNo)+'</b> <span class="mut">mill '+esc(f.millNo||"-")+'</span> <span class="pill">'+esc(f.type||"")+'</span></div>'+
+        '<div class="mut">'+esc(f.gsm||"")+' GSM / '+esc(f.bf||"")+' BF / '+esc(f.size||"")+' cm / '+esc(f.shade||"")+(f.supplier?' &middot; '+esc(f.supplier):'')+'</div>'+
+        '<div style="margin-top:6px">ERP weight: <b style="font-size:20px">'+auKg(f.erpWt)+' kg</b></div>';
+    } else {
+      h+='<div class="card" style="border-color:#5a3d0a"><b style="color:#ffd58a">Not in ERP stock &mdash; will be saved as EXTRA</b>'+
+        '<div class="mut">'+esc(AU.by)+': '+esc(AU.lastQ)+'. Fill type and specification.</div>'+
+        '<div class="grid" style="margin-top:8px;grid-template-columns:1fr 1fr">'+
+        '<select id="auType" '+AU_SEL+'><option value="">Type</option><option>Full</option><option>Bit</option></select>'+
+        '<input id="auGsm" inputmode="numeric" placeholder="GSM"><input id="auBf" inputmode="numeric" placeholder="BF">'+
+        '<input id="auSize" inputmode="numeric" placeholder="Size (cm)"><input id="auShade" placeholder="Shade (NATURAL / GOLDEN…)" style="grid-column:1/-1"></div>';
+    }
+    if(f.last) h+='<div class="mut" style="margin-top:6px;color:#ffd58a">Last counted '+esc(f.last.date)+': '+auKg(f.last.wt)+' kg '+auPill(f.last.status)+' by '+esc(f.last.by||"")+' at '+esc(f.last.loc||"")+'</div>';
+    h+='<div style="margin-top:10px"><label class="mut">Physical weight (kg)<input id="auWt" inputmode="decimal" placeholder="e.g. 845" oninput="auPreview()"></label>'+
+      '<div id="auPrev" style="margin:6px 0;min-height:22px"></div>'+
+      '<div class="grid" style="grid-template-columns:1fr 1fr"><label class="mut">Location<input id="auLoc" list="auLocs" value="'+esc(loc)+'" placeholder="Boardline / FG Area…"></label>'+
+      '<label class="mut">Counter name<input id="auCounter" value="'+esc(counter)+'"></label></div><datalist id="auLocs">'+(AU.locs||[]).map(function(l){return '<option value="'+esc(l)+'">'}).join("")+'</datalist>'+
+      '<button style="width:100%;margin-top:10px" onclick="auSave(false)">Save count</button></div></div>';
+  }
+  if(AU.saved) h+='<div class="card">'+AU.saved+'</div>';
+  $("auBody").innerHTML=h;
+  if(!f){var i=$("auIn"); if(i) i.focus()}
+  if(!AU.locs) API.auditList(auToday(),auToday(),"","").then(function(r){AU.locs=r.locations||[];AU.counters=r.counters||[]; var d=$("auLocs"); if(d) d.innerHTML=AU.locs.map(function(l){return '<option value="'+esc(l)+'">'}).join("")}).catch(function(){});
+}
+function auPreview(){
+  var f=AU.found, w=parseFloat(($("auWt")||{}).value), p=$("auPrev"); if(!p) return;
+  if(!f||isNaN(w)){p.innerHTML="";return}
+  if(!f.found){p.innerHTML=auPill("EXTRA");return}
+  var e=Number(f.erpWt)||0, d=w-e, tol=Math.max(2,e*0.01);
+  p.innerHTML=auPill(Math.abs(d)<=tol?"OK":"CHECK")+' <span class="mut">diff '+(d>0?'+':'')+kg(d)+' kg (tolerance &plusmn;'+kg(tol)+')</span>';
+}
+function auFind(){
+  var v=($("auIn")||{}).value; v=String(v||"").trim(); if(!v){toast("Enter or scan Reel / Mill No","bad");return}
+  AU.by=($("auBy")||{}).value||AU.by; AU.lastQ=v; AU.saved="";
+  API.auditLookup(AU.by,v).then(function(r){AU.found=r; auDrawCount(); var w=$("auWt"); if(w) w.focus()})
+    .catch(function(e){toast(e&&e.message?e.message:String(e),"bad")});
+}
+function auSave(recount){
+  if(busy)return; var f=AU.found; if(!f)return;
+  var p={searchBy:AU.by,value:AU.lastQ,physicalWt:($("auWt").value||"").trim(),location:$("auLoc").value.trim(),counter:$("auCounter").value.trim(),recount:!!recount};
+  if(p.physicalWt===""){toast("Enter physical weight","bad");$("auWt").focus();return}
+  if(!p.location){toast("Enter location","bad");$("auLoc").focus();return}
+  if(!p.counter){toast("Enter counter name","bad");$("auCounter").focus();return}
+  if(!f.found){p.type=$("auType").value;p.gsm=$("auGsm").value.trim();p.bf=$("auBf").value.trim();p.size=$("auSize").value.trim();p.shade=$("auShade").value.trim().toUpperCase()}
+  try{localStorage.setItem("au_counter",p.counter);localStorage.setItem("au_loc",p.location)}catch(e){}
+  busy=true;
+  API.auditSave(p).then(function(r){busy=false;
+    if(r&&r.dup&&!recount){ if(confirm(r.msg+"\n\nCount this reel again?")) auSave(true); return }
+    if(!r||!r.ok){toast((r&&r.msg)||"Failed","bad");return}
+    toast(r.msg,r.status==="CHECK"?"bad":"ok");
+    AU.saved='Saved: <b>'+esc(f.found?f.reelNo:AU.lastQ)+'</b> &middot; '+esc(p.physicalWt)+' kg '+auPill(r.status)+
+      (r.erpWt!=null?' <span class="mut">ERP '+auKg(r.erpWt)+' kg &middot; diff '+(r.diff>0?'+':'')+kg(r.diff)+' kg</span>':'')+
+      '<div class="mut">Next reel: scan or type above.</div>';
+    if(AU.locs&&AU.locs.indexOf(p.location)<0) AU.locs.push(p.location);
+    AU.found=null; AU.lastQ=""; auDrawCount();
+  }).catch(function(e){busy=false;toast(e&&e.message?e.message:String(e),"bad")});
+}
+/* ---- Count list ---- */
+function auDrawList(){
+  if(!AU.lf){AU.lf=auToday();AU.lt=auToday()}
+  $("auBody").innerHTML='<div class="card"><div class="grid" style="grid-template-columns:1fr 1fr">'+
+    '<label class="mut" style="min-width:0">From<input id="auLf" type="date" value="'+AU.lf+'" style="min-width:0"></label>'+
+    '<label class="mut" style="min-width:0">To<input id="auLt" type="date" value="'+AU.lt+'" style="min-width:0"></label></div>'+
+    '<div class="row" style="margin-top:8px;flex-wrap:wrap">'+["","OK","CHECK","EXTRA"].map(function(s){return '<button class="'+(AU.listF===s?'':'sec')+'" onclick="AU.listF=\''+s+'\';auLoadList()">'+(s||"All")+'</button>'}).join("")+
+    '<input id="auLq" placeholder="Search reel / mill / location / counter" value="'+esc(AU.listQ)+'" style="flex:1;min-width:140px" onkeydown="if(event.key===\'Enter\')auLoadList()">'+
+    '<button onclick="auLoadList()">Show</button></div></div><div id="auListOut"><div class="card mut">Loading...</div></div>';
+  auLoadList();
+}
+function auLoadList(){
+  var lf=$("auLf"),lt=$("auLt"),lq=$("auLq"); if(lf)AU.lf=lf.value; if(lt)AU.lt=lt.value; if(lq)AU.listQ=lq.value.trim();
+  [].forEach.call(document.querySelectorAll("#auBody .row button"),function(b){var s=b.textContent==="All"?"":b.textContent; if(b.textContent!=="Show") b.className=AU.listF===s?"":"sec"});
+  var o=$("auListOut"); if(o) o.innerHTML='<div class="card mut">Loading...</div>';
+  API.auditList(AU.lf,AU.lt,AU.listF,AU.listQ).then(function(r){
+    AU.locs=r.locations||AU.locs; var S=r.summary||{}, rows=r.rows||[];
+    var h='<div class="card"><div class="row" style="gap:14px;flex-wrap:wrap"><div><div class="mut">Counted</div><b style="font-size:22px">'+(S.rows||0)+'</b></div>'+
+      '<div><div class="mut">OK</div><b style="font-size:22px;color:#9be9a8">'+(S.ok||0)+'</b></div><div><div class="mut">CHECK</div><b style="font-size:22px;color:#ffb3ad">'+(S.check||0)+'</b></div>'+
+      '<div><div class="mut">EXTRA</div><b style="font-size:22px;color:#ffd58a">'+(S.extra||0)+'</b></div></div>'+
+      '<div class="mut" style="margin-top:4px">Physical '+kg(S.physKg)+' kg &middot; ERP '+kg(S.erpKg)+' kg'+(rows.length>=1000?' &middot; showing latest 1000':'')+'</div></div>';
+    h+='<div class="card">'+(rows.length?rows.map(function(x){
+      return '<div style="padding:8px 0;border-top:1px solid var(--line)"><b>'+esc(x.reelNo||x.millNo||"")+'</b> <span class="mut">'+(x.millNo&&x.reelNo?'mill '+esc(x.millNo)+' &middot; ':'')+esc(x.type||"")+'</span> '+auPill(x.status)+
+        '<br><span class="mut">'+esc(x.date)+' '+esc(x.time)+' &middot; '+esc(x.loc)+' &middot; '+esc(x.by)+(x.src==="sheet"?' &middot; (old sheet)':'')+(x.note==="recount"?' &middot; recount':'')+'</span>'+
+        '<br>Physical <b>'+auKg(x.phys)+' kg</b>'+(x.erp!=null?' &middot; ERP '+auKg(x.erp)+' kg &middot; diff <b>'+(x.diff>0?'+':'')+kg(x.diff)+'</b>':'')+
+        (x.spec?' <span class="mut">&middot; '+esc(x.spec)+'</span>':'')+'</div>'}).join(""):'<span class="mut">No counts in this range.</span>')+'</div>';
+    $("auListOut").innerHTML=h;
+  }).catch(function(e){var o=$("auListOut"); if(o) o.innerHTML='<div class="card" style="color:#ffb3ad">'+esc(e&&e.message?e.message:String(e))+'</div>'});
+}
+/* ---- Reconcile ---- */
+function auDrawRec(){
+  if(!AU.rf){var d=new Date();d.setDate(d.getDate()-30);AU.rf=ymd(d);AU.rt=auToday()}
+  $("auBody").innerHTML='<div class="card"><div class="grid" style="grid-template-columns:1fr 1fr">'+
+    '<label class="mut" style="min-width:0">From<input id="auRf" type="date" value="'+AU.rf+'" style="min-width:0"></label>'+
+    '<label class="mut" style="min-width:0">To<input id="auRt" type="date" value="'+AU.rt+'" style="min-width:0"></label>'+
+    '<label class="mut" style="grid-column:1/-1">Location<select id="auRl" '+AU_SEL+'><option value="">All locations</option>'+(AU.locs||[]).map(function(l){return '<option'+(AU.recLoc===l?' selected':'')+'>'+esc(l)+'</option>'}).join("")+'</select></label></div>'+
+    '<button style="width:100%;margin-top:8px" onclick="auLoadRec()">Reconcile</button>'+
+    '<div class="mut" style="margin-top:6px">Each reel\'s latest count in this range vs ERP weight at count time. "Not counted" = reels in today\'s ERP stock (Full / Part) without a count in this range.</div></div><div id="auRecOut"></div>';
+  auLoadRec();
+}
+function auLoadRec(){
+  AU.rf=$("auRf").value; AU.rt=$("auRt").value; AU.recLoc=$("auRl").value;
+  $("auRecOut").innerHTML='<div class="card mut">Loading...</div>';
+  API.auditReconcile(AU.rf,AU.rt,AU.recLoc).then(function(r){
+    var C=r.counted||{}, B=r.byStatus||{}, N=r.notCounted||{}, iss=r.issues||[], nl=r.notCountedList||[];
+    var row=function(s){var x=B[s]||{};return '<tr><td>'+auPill(s)+'</td><td>'+(x.reels||0)+'</td><td>'+kg(x.physKg||0)+'</td><td>'+(s==="EXTRA"?'-':kg(x.erpKg||0))+'</td><td>'+(s==="EXTRA"?'-':kg(x.diffKg||0))+'</td></tr>'};
+    var h='<div class="card"><b>Reconcile</b> <span class="mut">'+esc(AU.rf)+' to '+esc(AU.rt)+(AU.recLoc?' &middot; '+esc(AU.recLoc):'')+(r.stockAt?' &middot; ERP stock '+esc(r.stockAt):'')+'</span>'+
+      '<table class="rep" style="margin-top:6px"><tr><th>Status</th><th>Reels</th><th>Physical kg</th><th>ERP kg</th><th>Diff kg</th></tr>'+
+      row("OK")+row("CHECK")+row("EXTRA")+
+      '<tr><td><b>Counted</b></td><td><b>'+(C.reels||0)+'</b></td><td><b>'+kg(C.physKg||0)+'</b></td><td><b>'+kg(C.erpKg||0)+'</b></td><td><b>'+kg(C.diffKg||0)+'</b></td></tr>'+
+      '<tr><td><span class="pill">Not counted</span></td><td>'+(N.reels||0)+'</td><td>-</td><td>'+kg(N.kg||0)+'</td><td>-</td></tr></table>'+
+      '<div class="mut" style="margin-top:4px">Not counted: '+(N.full||0)+' Full + '+(N.part||0)+' Part reels in ERP stock.</div></div>';
+    if((r.byLocation||[]).length) h+='<div class="card"><b>By location</b><table class="rep"><tr><th>Location</th><th>Reels</th><th>OK</th><th>CHECK</th><th>EXTRA</th><th>kg</th></tr>'+
+      r.byLocation.map(function(x){return '<tr><td>'+esc(x.loc)+'</td><td>'+x.reels+'</td><td>'+x.ok+'</td><td>'+x.check+'</td><td>'+x.extra+'</td><td>'+kg(x.physKg)+'</td></tr>'}).join("")+'</table></div>';
+    h+='<div class="card"><b>CHECK / EXTRA reels ('+iss.length+')</b>'+(iss.length?iss.map(function(x){
+      return '<div style="padding:7px 0;border-top:1px solid var(--line)"><b>'+esc(x.reelNo||x.millNo||"")+'</b> '+auPill(x.status)+' <span class="mut">'+esc(x.date)+' &middot; '+esc(x.loc)+' &middot; '+esc(x.by)+'</span><br>'+
+        'Physical <b>'+auKg(x.phys)+'</b>'+(x.erp!=null?' &middot; ERP '+auKg(x.erp)+' &middot; diff <b>'+(x.diff>0?'+':'')+kg(x.diff)+'</b>':'')+(x.spec?' <span class="mut">&middot; '+esc(x.spec)+'</span>':'')+'</div>'}).join(""):'<div class="mut">None &#10004;</div>')+'</div>';
+    h+='<div class="card"><b>Not counted (top '+nl.length+' by weight)</b> <button class="sec" style="padding:4px 10px" onclick="var e=$(\'auNc\');e.style.display=e.style.display===\'none\'?\'block\':\'none\'">Show / hide</button>'+
+      '<div id="auNc" style="display:none">'+nl.map(function(x){return '<div style="padding:6px 0;border-top:1px solid var(--line)">'+esc(x.reelNo)+' <span class="mut">mill '+esc(x.millNo||"-")+' &middot; '+esc(x.type)+' &middot; '+esc(x.spec||"")+'</span> &middot; <b>'+kg(x.wt)+' kg</b></div>'}).join("")+'</div></div>';
+    $("auRecOut").innerHTML=h;
+  }).catch(function(e){$("auRecOut").innerHTML='<div class="card" style="color:#ffb3ad">'+esc(e&&e.message?e.message:String(e))+'</div>'});
+}
+
+/* ---------- QR / barcode scanner (same library + parsing as Reel Stock app) ---------- */
+var qrScanner=null, qrRunning=false;
+function normalizeScannedCode(raw){
+  var s=String(raw||"").trim(); if(!s) return {ok:false,message:"No code value was detected."};
+  if(/^\d+(?:\.0+)?$/.test(s)) return {ok:true,value:String(parseInt(Number(s),10))};
+  var c=s.replace(/reel\s*(no|number)?\s*[:#=\-]?\s*/ig," ").replace(/mill\s*(reel\s*)?(no|number)?\s*[:#=\-]?\s*/ig," ").trim();
+  if(/^\d+(?:\.0+)?$/.test(c)) return {ok:true,value:String(parseInt(Number(c),10))};
+  var nums=s.match(/\d{3,}/g)||[], u=nums.filter(function(v,i){return nums.indexOf(v)===i});
+  if(u.length===1) return {ok:true,value:u[0]};
+  return {ok:false,message:"Code has multiple / non-numeric values. Type the Reel / Mill No."};
+}
+async function openScanner(){
+  $("scanner").classList.add("show"); $("scanNote").textContent="Point the camera at the reel QR / barcode.";
+  if(typeof Html5Qrcode==="undefined"){ $("scanNote").textContent="Scanner could not load. Check internet and try again."; return }
+  if(qrRunning) return;
+  try{
+    qrScanner=new Html5Qrcode("qrReader");
+    var F=window.Html5QrcodeSupportedFormats||{};
+    var cfg={fps:10,qrbox:{width:250,height:180},aspectRatio:1.333333,
+      formatsToSupport:[F.QR_CODE,F.CODE_128,F.CODE_39,F.EAN_13,F.EAN_8,F.UPC_A,F.UPC_E].filter(function(x){return x!==undefined})};
+    await qrScanner.start({facingMode:"environment"},cfg,onScan,function(){});
+    qrRunning=true;
+  }catch(err){ qrRunning=false; $("scanNote").textContent="Camera could not start. Allow camera permission and try again. "+(err&&err.message?err.message:err) }
+}
+async function closeScanner(){
+  if(qrScanner&&qrRunning){ try{await qrScanner.stop()}catch(e){} try{qrScanner.clear()}catch(e){} }
+  qrRunning=false; qrScanner=null; $("scanner").classList.remove("show");
+}
+async function onScan(text){
+  var p=normalizeScannedCode(text);
+  if(!p.ok){ $("scanNote").textContent=p.message; return }
+  await closeScanner();
+  if(true){ var a=$("auIn"); if(a){ a.value=p.value; toast("Scanned: "+p.value,"ok"); auFind() } return }
+  var i=$("reelIn"); if(!i){ toast("Scanned "+p.value+" — open a ply (Load reel) first","bad"); return }
+  i.value=p.value; toast("Scanned: "+p.value,"ok"); findReel();
+}
+
+
+var installEvt=null;
+window.addEventListener("beforeinstallprompt",function(e){e.preventDefault();installEvt=e;$("installBtn").style.display="inline-block"});
+window.addEventListener("appinstalled",function(){installEvt=null;$("installBtn").style.display="none";toast("App installed","ok")});
+function installApp(){ if(!installEvt)return; installEvt.prompt();
+  installEvt.userChoice.finally(function(){installEvt=null;$("installBtn").style.display="none"}) }
+document.addEventListener("click",function(e){var i=e.target; if(i&&i.type==="date"){try{if(i.showPicker)i.showPicker()}catch(x){}}});
+AU.on=true; auMode("count");
+</script>
+</body>
+</html>
