@@ -17,20 +17,23 @@
   button.sec{background:#2b3a4a;color:#e8eef5}
   .mut{color:#93a4b6;font-size:14px}
   .lg{padding:6px 0;border-top:1px solid #2b3a4a}
-  /* ERP sticker format, one reel per A4 page; the four numbers fill the page so they can be read from the floor */
+  /* ERP sticker format, one reel per A4 page; reel no, mill no and the four numbers are as big as the page allows so they can be read from the floor */
   #sheet{position:absolute;left:-9999px;top:0;width:210mm;background:#fff;color:#000}
   .page{width:210mm;height:296mm;padding:7mm 8mm;overflow:hidden;page-break-after:always}
   .page:last-child{page-break-after:auto}
   .st{display:grid;grid-template-columns:1fr 1fr;height:282mm;border:1mm solid #000;font-family:"Arial Black",Arial,sans-serif;font-weight:900;line-height:1.12;
-      grid-template-rows:26fr 17fr 32fr 17fr 17fr 86fr 86fr}
-  .st>div{border-right:.7mm solid #000;border-bottom:.7mm solid #000;padding:0 3mm;display:flex;align-items:center;overflow:hidden;min-width:0;min-height:0;font-size:34pt}
+      grid-template-rows:21fr 12fr 12fr 12fr 49fr 87fr 87fr}
+  .st>div{border-right:.7mm solid #000;border-bottom:.7mm solid #000;padding:0 3mm;display:flex;align-items:center;overflow:hidden;min-width:0;min-height:0;font-size:26pt}
   .st>div:nth-child(2n){border-right:0}
-  .st>div.co{font-size:27pt}
-  .st>div.id{font-size:40pt}
+  .st>div.co{font-size:23pt}
+  .st>div.id{flex-direction:column;align-items:stretch;padding:0}
+  .st>div.id i{font-style:normal;font-size:14pt;line-height:1;padding:1.5mm 3mm 0}
+  .st>div.id p{margin:0;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;font-size:60pt;line-height:1}
+  .st>div.id span{white-space:nowrap}
   .st>div.big{font-size:140pt;justify-content:center;line-height:1;padding:0}
   .st>div.big span{white-space:nowrap}
   .st>div.last{border-bottom:0}
-  .st svg{display:block;width:78mm;height:18mm}
+  .st svg{display:block;width:78mm;height:15mm}
   @page{size:A4 portrait;margin:0}
   @media print{ body{background:#fff} main{display:none} #sheet{position:static} }
 </style>
@@ -69,17 +72,18 @@ function kg(v){return String(Math.round((Number(v)||0)*10)/10)}
 function mill(v){ v=String(v||"").trim(); var m=v.match(/^(V\.V\.G|Sai|Balaji|Orchid)\b/i); return m?m[1]:(v||"-") }   // short names as on the ERP sticker
 function sticker(s){
   var co="STARISH AUTOPAC PVT. LTD.", bc=barcode(s.reelNo), d=function(c,h){return '<div class="'+c+'"><span>'+h+'</span></div>'},
-    id=esc(s.reelNo)+" / "+esc(s.millNo||"-");
+    no=function(t,v){return '<div class="id"><i>'+t+'</i><p class="big"><span>'+esc(v||"-")+'</span></p></div>'};
   return '<div class="st">'+d("co",co)+'<div style="justify-content:center">'+bc+'</div>'+
-    d("","DATE")+d("",esc(s.grnDate||"-"))+d("","REEL NO")+d("id",id)+d("","MILL")+d("",esc(mill(s.supplier)))+d("","SHADE")+d("",esc(s.shade||"-"))+
+    d("","DATE")+d("",esc(s.grnDate||"-"))+d("","MILL")+d("",esc(mill(s.supplier)))+d("","SHADE")+d("",esc(s.shade||"-"))+
+    no("REEL NO",s.reelNo)+no("MILL NO",s.millNo)+
     d("big",esc(s.size||"-"))+d("big",esc(s.gsm||"-"))+d("big last",esc(s.bf||"-"))+d("big last",kg(s.kg))+'</div>' }
 function render(list){
   $("sheet").innerHTML=list.map(function(s){return '<div class="page">'+sticker(s)+'</div>'}).join("");
-  document.querySelectorAll("#sheet .st>div>span").forEach(function(t){   // long text: shrink until it fits its cell
+  document.querySelectorAll("#sheet .st span").forEach(function(t){   // long text: shrink until it fits its cell
     var c=t.parentNode,z=parseFloat(getComputedStyle(c).fontSize);
     if(c.classList.contains("big")){   // number: as wide as the cell, then stretched to use its height
       z=Math.min(z*3,z*(c.clientWidth-22)/t.offsetWidth); c.style.fontSize=z+"px";
-      t.style.transform="scaleY("+Math.max(1,Math.min(2.2,c.clientHeight*.84/(z*.72)))+")"; return }
+      t.style.transform="scaleY("+Math.max(1,Math.min(2.4,c.clientHeight*.84/(z*.72)))+")"; return }
     while(z>12&&(t.offsetHeight>c.clientHeight-4||t.scrollWidth>c.clientWidth-20)){ z-=2; c.style.fontSize=z+"px" } });
 }
 function printNow(list){ render(list); return new Promise(function(ok){ setTimeout(function(){ window.print(); setTimeout(ok,1500) },300) }) }
