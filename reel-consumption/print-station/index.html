@@ -40,7 +40,7 @@
 </head>
 <body>
 <main>
-  <h1>Reel Sticker Print Station</h1>
+  <h1>Reel Sticker Print Station <span class="mut" id="ver"></span></h1>
   <div class="box"><div><span class="dot" id="dot"></span><b id="state">Not started</b></div>
     <div class="mut" id="sub">Start this only on the PC that has the printer.</div>
     <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button id="go" onclick="start()">Start printing here</button>
@@ -51,6 +51,7 @@
 <script>
 var SB_URL="https://axgyeppfrcmhwrpxztvv.supabase.co";
 var SB_KEY="sb_publishable_fVX7S1YB3Zank8FTUmlpXg_v0nkwLCT";   // publishable key only. Never a secret key.
+var VERSION=4;   // raise by 1 on every change: open stations notice it within 5 minutes and reload
 var EVERY=10000;
 var Q=new URLSearchParams(location.search), PC=(Q.get("pc")||"Office PC").slice(0,40), running=false, LOG=[], pendingDone=[], T0=Date.now();
 function $(i){return document.getElementById(i)}
@@ -97,12 +98,18 @@ async function tick(){
     if(l.length){ state(true,"Printing "+l.length+" sticker(s)...",""); await printNow(l); log(l); pendingDone=l.map(function(x){return x.id}); await rpc("rc_print_done",{p_ids:pendingDone}); pendingDone=[] }
     state(true,"ON - waiting for stickers",PC+" · last check "+new Date().toLocaleTimeString("en-IN")+" · keep this window open (minimise is fine)");
   }catch(e){ state(false,"No connection, trying again",String(e&&e.message||e)) }
-  if(Date.now()-T0>3600000&&!pendingDone.length&&navigator.onLine!==false&&$("dot").className==="dot on"){ location.reload(); return }   // pick up new versions of this page
+  if(Date.now()-T0>300000&&!pendingDone.length){ T0=Date.now(); if(await newVersion()) return }
   setTimeout(tick,EVERY);
 }
+async function newVersion(){   // the browser may keep an old copy for 10 minutes, so ask past its cache
+  try{ var r=await fetch(location.pathname+"?check="+Date.now(),{cache:"no-store"}); if(!r.ok) return false;
+    var m=(await r.text()).match(/var VERSION=(\d+)/); if(!m||+m[1]<=VERSION) return false;
+    var v=m[1]+"-"+Math.floor(Date.now()/300000); if(Q.get("v")===v) return false;   // at most one reload per 5 minutes
+    Q.set("v",v); location.replace(location.pathname+"?"+Q); return true }catch(e){ return false } }
 function start(){ if(running) return; running=true; $("go").style.display="none"; tick() }
 function testPrint(){ printNow([{reelNo:"000000",kg:123,millNo:"TEST",gsm:"120",bf:"18",size:"174",shade:"TEST",supplier:"TEST STICKER",grnDate:"01-01-2000"}]) }
-if(Q.get("auto")==="1") start();
+$("ver").textContent="version "+VERSION;
+if(Q.get("auto")==="1") newVersion().then(function(n){ if(!n) start() });
 </script>
 </body>
 </html>
