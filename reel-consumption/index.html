@@ -270,6 +270,8 @@ var API={
   daily:function(d){return sb("rc_daily_report",{p_day:d||null})},
   splitList:function(wo){return sb("rc_split_list",{p_wo:wo})},
   splitSet:function(reel,rows,n,p){return sb("rc_split_set",{p_reel:reel,p_rows:rows,p_name:n,p_pin:p,p_src:"app"})},
+  printAdd:function(rows,by,force){return sb("rc_print_add",{p_rows:rows,p_by:by,p_force:!!force})},
+  printInfo:function(reels){return sb("rc_print_info",{p_reels:reels})},
   splitClear:function(reel,n,p){return sb("rc_split_clear",{p_reel:reel,p_name:n,p_pin:p})}
 };
 function call(fn,args,cb){busy=true;
@@ -333,7 +335,7 @@ function openJob(pp){
   if(!opName()){toast("First enter your name at the top","bad");$("op").focus();return}
   $("jSub").textContent=job.customer+" | "+job.model+" | Qty "+job.qty;
   $("listView").style.display="none"; $("jobView").style.display="block";
-  ENTRIES=[]; ERP_JOB=null; found=null; activePly=0; REEL_Q=""; $("slots").innerHTML='<div class="card mut">Loading...</div>';
+  ENTRIES=[]; ERP_JOB=null; PRINT_INFO={}; PRINT_KEY=""; found=null; activePly=0; REEL_Q=""; $("slots").innerHTML='<div class="card mut">Loading...</div>';
   $("totBox").innerHTML="";
   MERGE_OPEN=false; drawMerge(); drawErpBox(); SPLIT_OPEN=false; SPLITS=[]; loadSplits();
   call("getEntries",[job.pp],function(list){ENTRIES=list; autoStep(); draw()});
@@ -354,7 +356,7 @@ function drawErpBox(){
       '<span class="pill erpd">ERP done</span> <b>'+rows.length+' reel'+(rows.length===1?'':'s')+' in ERP</b> <span class="mut">&middot; '+tn((Number(r.totalKg)||0)/1000)+' t'+
       (ERP_SYNC?' &middot; ERP synced '+esc(ERP_SYNC):'')+'</span>'+warn+
       rows.map(function(x){return '<div style="padding:5px 0;border-top:1px solid #1f3a55">Ply '+esc(x.ply||"-")+' &middot; <b>Reel '+esc(x.reelNo)+'</b> <span class="mut">mill '+esc(x.millNo||"-")+
-        ' &middot; '+esc(x.gsm)+'/'+esc(x.bf)+'/'+esc(x.size)+' &middot; '+esc(x.date||"")+'</span>'+'<div style="display:flex;gap:6px;margin-top:3px">'+erpCell("Actual",x.current)+erpCell("Consumption",x.kg,1)+erpCell("Balance",x.balance)+'</div></div>'}).join("")+
+        ' &middot; '+esc(x.gsm)+'/'+esc(x.bf)+'/'+esc(x.size)+' &middot; '+esc(x.date||"")+'</span>'+'<div style="display:flex;gap:6px;margin-top:3px">'+erpCell("Actual",x.current)+erpCell("Consumption",x.kg,1)+erpCell("Balance",x.balance)+'</div>'+stickerBtn(x.reelNo,x.balance)+'</div>'}).join("")+
       '<div style="display:flex;gap:6px;padding:7px 0 2px;border-top:2px solid #2f7a4f;margin-top:2px"><b style="align-self:center;min-width:44px">TOTAL</b>'+
       erpCell("Actual wt",r.totalStart,0,1)+erpCell("Consumption",r.totalKg,1,1)+erpCell("Balance wt",r.totalEnd,0,1)+'</div></div>';
   }).catch(function(e){ if(job===me) b.innerHTML='<span class="mut">ERP reels: '+esc(e&&e.message?e.message:String(e))+'</span>' });
@@ -367,6 +369,7 @@ function erpCell(t,v,main,tot){ var n=(v==null||v==="")?"-":kg(v)+" kg";
   return '<div style="flex:1;text-align:center;border-radius:6px;padding:'+(tot?'5px':'2px')+' 2px;background:'+(tot?'#14402a':'#0a1a2b')+'"><div class="mut" style="font-size:11px">'+t+'</div><div style="font-weight:'+(main||tot?'700':'500')+';font-size:'+(tot?'16px':'14px')+'">'+n+'</div></div>' }
 function drawTotals(){
   var b=$("totBox"); if(!b||!job) return;
+  setTimeout(loadPrintInfo,0);
   var act=0,cons=0,bal=0,n=0,pend=0,pendWt=0,src="";
   if(ENTRIES.length){ src="App";
     ENTRIES.forEach(function(e){
@@ -378,7 +381,50 @@ function drawTotals(){
   b.innerHTML='<div style="border:1px solid #2b6b4f;border-radius:10px;padding:8px 6px;background:#0f2a20">'+
     '<div class="row" style="gap:4px">'+cell("Total Actual wt",act)+cell("Consumption",cons)+cell("Balance wt",bal)+'</div>'+
     '<div class="mut" style="text-align:center;font-size:12px;margin-top:4px">'+n+' reel'+(n===1?'':'s')+' &middot; kg &middot; from '+src+
-    (pend?' &middot; <span style="color:#ffd58a">'+pend+' reel'+(pend===1?'':'s')+' weight pending ('+kg(pendWt)+' kg loaded, not in total)</span>':'')+'</div></div>';
+    (pend?' &middot; <span style="color:#ffd58a">'+pend+' reel'+(pend===1?'':'s')+' weight pending ('+kg(pendWt)+' kg loaded, not in total)</span>':'')+'</div>'+
+    (bitReels().length?'<button style="width:100%;margin-top:8px" onclick="printBits()">&#128424; Print all bit reel stickers ('+bitReels().length+')</button>':'')+'</div>';
+}
+
+/* ---------- Bit reel sticker: command Supabase queue me jaati hai, office PC ka print station (print-station/) print karta hai ---------- */
+var PRINT_INFO={}, PRINT_KEY="", printing=false;
+function bitReels(){   // is job ki bachi hui reels (ERP me consumption ho chuki, balance > 0), har reel ek baar, sabse kam balance
+  var m={};
+  var add=function(x,bal){ var k=String(x.reelNo||"").trim(); bal=Number(bal)||0; if(!k) return;
+    if(!m[k]||bal<m[k].kg) m[k]={reelNo:k,kg:bal,millNo:x.millNo,gsm:x.gsm,bf:x.bf,size:x.size,shade:x.shade,wo:job.wo} };
+  ENTRIES.forEach(function(e){ if(e.erpStatus==="Submitted"&&e.balanceWt!=null&&e.balanceWt!=="") add(e,e.balanceWt) });
+  if(ERP_JOB) ERP_JOB.rows.forEach(function(x){ if(x.balance!=null&&x.balance!=="") add(x,x.balance) });
+  return Object.keys(m).map(function(k){return m[k]}).filter(function(x){return x.kg>0});
+}
+function printTag(rn){ var p=PRINT_INFO[rn]; if(!p) return "";
+  return p.status==="Printed"?"Printed "+p.at+" ("+kg(p.kg)+" kg)":p.status==="Expired"?"Not printed (Admin PC was off)":p.status==="Printing"?"Printing...":"Waiting for Admin PC" }
+function stickerBtn(rn,bal,wait){   // hara button sirf ERP consumption ke baad; pehle band
+  if(!(Number(bal)>0)) return "";
+  if(wait) return '<div style="margin-top:6px"><button class="sec" style="padding:8px 12px;opacity:.55;cursor:default" disabled>&#128424; Sticker after ERP entry</button></div>';
+  rn=String(rn||"").trim();
+  return '<div class="row" style="margin-top:6px"><button style="padding:8px 12px" data-reel="'+esc(rn)+'" onclick="printOne(this)">&#128424; Print sticker</button>'+
+    '<span class="mut" style="font-size:13px" data-ptag="'+esc(rn)+'">'+esc(printTag(rn))+'</span></div>';
+}
+function printOne(btn){ var rn=btn.getAttribute("data-reel"); sendPrint(bitReels().filter(function(x){return x.reelNo===rn})) }
+function printBits(){ var l=bitReels(); if(l.length&&confirm("Print "+l.length+" bit reel sticker"+(l.length===1?"":"s")+"?\n"+l.map(function(x){return x.reelNo+"  -  "+kg(x.kg)+" kg"}).join("\n"))) sendPrint(l) }
+function sendPrint(rows,force){
+  if(printing||!rows.length) return; printing=true; var me=job;
+  API.printAdd(rows,opName(),force).then(function(r){
+    printing=false;
+    if(r.confirm){ if(confirm("Reel "+r.missing.join(", ")+" is not in ERP stock now (may be used up).\n\nPrint the sticker with this job's balance?")) sendPrint(rows,true); return }
+    if(!r.ok){ toast(r.msg||"Could not print","bad"); return }
+    var t=r.rows.length===1?"Reel "+r.rows[0].reelNo+" ("+kg(r.rows[0].kg)+" kg)":r.rows.length+" stickers";
+    if((r.used||[]).length) t+=" · skipped, fully used: "+r.used.join(", ");
+    toast(r.online?t+" sent to office printer":t+" saved. Admin PC print station is OFF, it will print when the PC is on.",r.online?"ok":"");
+    if(job!==me) return;
+    r.rows.forEach(function(x){PRINT_INFO[x.reelNo]={status:"Queued",kg:x.kg}}); paintPrintTags();
+    if(r.online) [15000,35000].forEach(function(ms){ setTimeout(function(){ if(job===me){PRINT_KEY=""; loadPrintInfo()} },ms) });
+  }).catch(function(e){ printing=false; toast(e&&e.message?e.message:String(e),"bad") });
+}
+function paintPrintTags(){ document.querySelectorAll("[data-ptag]").forEach(function(s){ s.textContent=printTag(s.getAttribute("data-ptag")) }) }
+function loadPrintInfo(){   // sirf jab reels ki list badle; baar-baar call nahi
+  if(!job) return; var l=bitReels().map(function(x){return x.reelNo}).sort(), k=job.pp+"|"+l.join(",");
+  if(!l.length||k===PRINT_KEY) return; PRINT_KEY=k; var me=job;
+  API.printInfo(l).then(function(r){ if(job!==me) return; PRINT_INFO=(r&&r.reels)||{}; paintPrintTags() }).catch(function(){});
 }
 
 /* ---------- Reel split: ek reel ka kg kai job cards / layer me (sirf app & report; ERP me kuch nahi jaata).
@@ -981,7 +1027,7 @@ function reelCard(e){
     qcTag(e)+'<br>'+
     '<span class="mut">'+spec+' &middot; at loading '+e.currentWt+' kg</span></div>';
   if(e.erpStatus==="Submitted") return '<div class="reel">'+head+'<span class="pill ok">In ERP</span></div>'+
-     '<div class="mut">Balance '+e.balanceWt+' kg &middot; Consumed '+e.consumedWt+' kg</div></div>';
+     '<div class="mut">Balance '+e.balanceWt+' kg &middot; Consumed '+e.consumedWt+' kg</div>'+stickerBtn(e.reelNo,e.balanceWt)+'</div>';
   var del='<button class="del" onclick="delEntry(\''+esc(e.id)+'\')" title="Remove">&#10005;</button>';
   if(e.erpStatus==="Loaded"){
     if(step===1) return '<div class="reel">'+head+'<span class="pill warn">Loaded</span>'+del+'</div></div>';
@@ -998,7 +1044,7 @@ function reelCard(e){
         :'<span class="pill bad" title="'+esc(e.erpNote)+'">'+esc(e.erpStatus)+'</span>';
   return '<div class="reel">'+head+st+del+'</div><div class="mut">Balance '+e.balanceWt+' kg &middot; <b>Consumed '+e.consumedWt+' kg</b>'+
     (e.qcApprovedBy?' &middot; approved by '+esc(e.qcApprovedBy):'')+
-    (e.erpNote&&!wait?' &middot; '+esc(e.erpNote):'')+'</div></div>';
+    (e.erpNote&&!wait?' &middot; '+esc(e.erpNote):'')+'</div>'+stickerBtn(e.reelNo,e.balanceWt,true)+'</div>';
 }
 function finder(){
   var h='<div class="row" style="margin-top:8px"><input id="reelIn" inputmode="numeric" placeholder="Reel No or Mill No (auto search)" value="'+esc(REEL_Q)+'" '+
