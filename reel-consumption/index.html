@@ -354,13 +354,17 @@ function drawErpBox(){
       '<span class="pill erpd">ERP done</span> <b>'+rows.length+' reel'+(rows.length===1?'':'s')+' in ERP</b> <span class="mut">&middot; '+tn((Number(r.totalKg)||0)/1000)+' t'+
       (ERP_SYNC?' &middot; ERP synced '+esc(ERP_SYNC):'')+'</span>'+warn+
       rows.map(function(x){return '<div style="padding:5px 0;border-top:1px solid #1f3a55">Ply '+esc(x.ply||"-")+' &middot; <b>Reel '+esc(x.reelNo)+'</b> <span class="mut">mill '+esc(x.millNo||"-")+
-        ' &middot; '+esc(x.gsm)+'/'+esc(x.bf)+'/'+esc(x.size)+' &middot; '+esc(x.date||"")+'</span>'+(x.current!=null?' <span class="mut">&middot; '+kg(x.current)+' &rarr; '+kg(x.balance)+'</span>':'')+' &middot; <b>'+kg(x.kg)+' kg</b></div>'}).join("")+'</div>';
+        ' &middot; '+esc(x.gsm)+'/'+esc(x.bf)+'/'+esc(x.size)+' &middot; '+esc(x.date||"")+'</span>'+'<div style="display:flex;gap:6px;margin-top:3px">'+erpCell("Actual",x.current)+erpCell("Consumption",x.kg,1)+erpCell("Balance",x.balance)+'</div></div>'}).join("")+
+      '<div style="display:flex;gap:6px;padding:7px 0 2px;border-top:2px solid #2f7a4f;margin-top:2px"><b style="align-self:center;min-width:44px">TOTAL</b>'+
+      erpCell("Actual wt",r.totalStart,0,1)+erpCell("Consumption",r.totalKg,1,1)+erpCell("Balance wt",r.totalEnd,0,1)+'</div></div>';
   }).catch(function(e){ if(job===me) b.innerHTML='<span class="mut">ERP reels: '+esc(e&&e.message?e.message:String(e))+'</span>' });
 }
 
 /* ---------- Totals row: Actual wt / Consumption / Balance wt (paper ki post production sheet se milan) ----------
    App me reels hon to unka jod (sirf jinka weight bhara hai); warna ERP wali reels ka jod. */
 var ERP_JOB=null;
+function erpCell(t,v,main,tot){ var n=(v==null||v==="")?"-":kg(v)+" kg";
+  return '<div style="flex:1;text-align:center;border-radius:6px;padding:'+(tot?'5px':'2px')+' 2px;background:'+(tot?'#14402a':'#0a1a2b')+'"><div class="mut" style="font-size:11px">'+t+'</div><div style="font-weight:'+(main||tot?'700':'500')+';font-size:'+(tot?'16px':'14px')+'">'+n+'</div></div>' }
 function drawTotals(){
   var b=$("totBox"); if(!b||!job) return;
   var act=0,cons=0,bal=0,n=0,pend=0,pendWt=0,src="";
