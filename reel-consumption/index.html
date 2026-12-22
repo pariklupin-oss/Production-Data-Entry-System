@@ -445,7 +445,26 @@ function splitRowHtml(r,i){
   return '<div class="row" style="margin-top:6px;gap:4px">'+
     '<input id="spW'+i+'" placeholder="Job no (e.g. 0455)" value="'+esc(r.wo)+'" style="flex:2;min-width:0">'+
     '<select id="spP'+i+'" style="flex:1;min-width:0">'+[1,2,3,4,5].map(function(p){return '<option value="'+p+'"'+(+r.ply===p?' selected':'')+'>Layer '+p+'</option>'}).join("")+'</select>'+
-    '<input id="spK'+i+'" inputmode="decimal" placeholder="kg" value="'+esc(r.kg)+'" style="flex:1;min-width:0"></div>' }
+    '<input id="spK'+i+'" inputmode="decimal" placeholder="kg" value="'+esc(r.kg)+'" oninput="spAuto('+i+')" style="flex:1;min-width:0"></div>' }
+/* Reel ka ERP kg (is job ki ERP reels / split list / app entry se). Na mile to null. */
+function reelKg(rn){ rn=String(rn||"").trim(); if(!rn) return null; var t=0,f=false;
+  if(ERP_JOB) ERP_JOB.rows.forEach(function(x){ if(String(x.reelNo)===rn){t+=Number(x.kg)||0;f=true} }); if(f) return t;
+  var s=SPLITS.filter(function(x){return String(x.reel_no)===rn&&x.erp_kg!=null}); if(s.length) return Number(s[0].erp_kg);
+  ENTRIES.forEach(function(e){ if(String(e.reelNo)===rn&&e.consumedWt!=null){t+=Number(e.consumedWt)||0;f=true} }); return f?t:null }
+var SP_R0_MANUAL=false;
+/* Pehli row (booked job) = reel ERP kg - baaki rows, jab tak user ne pehli row khud na badli ho */
+function spAuto(i){
+  if(i===0){ SP_R0_MANUAL=true; spInfo(); return }
+  var k=reelKg(($("spReel")||{}).value); if(k!=null&&!SP_R0_MANUAL){
+    var o=0; for(var j=1;$("spK"+j);j++) o+=Number($("spK"+j).value)||0;
+    var r0=$("spK0"); if(r0) r0.value=Math.max(0,Math.round((k-o)*10)/10)||"" }
+  spInfo() }
+function spInfo(){ var b=$("spInfo"); if(!b) return; var k=reelKg(($("spReel")||{}).value), t=0;
+  for(var j=0;$("spK"+j);j++) t+=Number($("spK"+j).value)||0;
+  if(k==null){ b.innerHTML='Split total: <b>'+kg(t)+' kg</b> <span class="mut">(reel ka ERP kg yahan nahi mila; server check karega)</span>'; return }
+  var over=t>k+0.5;
+  b.innerHTML='Reel ERP kg: <b>'+kg(k)+'</b> &middot; Split total: <b style="color:'+(over?'#ff8a8a':'#8fe3a8')+'">'+kg(t)+'</b>'+
+    (over?' <span style="color:#ff8a8a">&middot; '+kg(t-k)+' kg zyada</span>':' &middot; baaki '+kg(k-t)+' kg') }
 function readSplitRows(){ SPLIT_ROWS=SPLIT_ROWS.map(function(r,i){
   return {wo:($("spW"+i)||{}).value||"",ply:($("spP"+i)||{}).value||r.ply,kg:($("spK"+i)||{}).value||""}}) }
 function drawSplit(){
@@ -461,20 +480,22 @@ function drawSplit(){
   var opts=jobReelNos().map(function(r){return '<option value="'+esc(r)+'">'}).join("");
   b.innerHTML=head+'<div style="margin-top:6px;border:1px solid #3b2a5c;border-radius:10px;padding:8px 10px">'+
     '<div class="mut">One reel used in more than one job card. Enter each part: job, layer, kg.</div>'+
-    '<input id="spReel" list="spReels" inputmode="numeric" placeholder="Reel No" value="'+esc(SPLIT_REEL)+'" style="width:100%;margin-top:6px"><datalist id="spReels">'+opts+'</datalist>'+
-    SPLIT_ROWS.map(splitRowHtml).join("")+
+    '<input id="spReel" list="spReels" inputmode="numeric" placeholder="Reel No" value="'+esc(SPLIT_REEL)+'" oninput="spReelChg()" style="width:100%;margin-top:6px"><datalist id="spReels">'+opts+'</datalist>'+
+    SPLIT_ROWS.map(splitRowHtml).join("")+'<div id="spInfo" style="margin-top:6px"></div>'+
     '<div class="row" style="margin-top:6px"><button class="sec" onclick="readSplitRows();SPLIT_ROWS.push({wo:\'\',ply:1,kg:\'\'});drawSplit()">+ Row</button>'+
     '</div>'+
     mgrInputs()+'<div class="row" style="margin-top:6px;flex-wrap:wrap"><button onclick="saveSplit()">Save split</button>'+
     (byReel[SPLIT_REEL]?' <button class="sec" onclick="clearSplit()">Remove split</button>':'')+
     ' <button class="sec" onclick="SPLIT_OPEN=false;drawSplit()">Cancel</button></div></div>';
+  spInfo();
 }
+function spReelChg(){ var k=reelKg(($("spReel")||{}).value); if(k!=null&&!SP_R0_MANUAL) spAuto(1); else spInfo() }
 var SPLIT_REEL="";
 function openSplit(rn){
   SPLIT_REEL=rn||""; var cur=SPLITS.filter(function(s){return s.reel_no===rn});
   SPLIT_ROWS=cur.length?cur.map(function(s){return {wo:s.wo_no,ply:s.ply_no,kg:s.kg}})
-    :[{wo:job.wo,ply:1,kg:""},{wo:"",ply:1,kg:""},{wo:"",ply:1,kg:""}];
-  SPLIT_OPEN=true; MERGE_OPEN=false; drawMerge(); drawSplit() }
+    :[{wo:job.wo,ply:1,kg:(reelKg(rn)!=null?reelKg(rn):"")},{wo:"",ply:1,kg:""},{wo:"",ply:1,kg:""}];
+  SP_R0_MANUAL=!!cur.length; SPLIT_OPEN=true; MERGE_OPEN=false; drawMerge(); drawSplit() }
 function saveSplit(){
   if(busy)return; SPLIT_REEL=$("spReel").value.trim(); readSplitRows();
   if(!SPLIT_REEL){toast("Enter reel no","bad");$("spReel").focus();return}
@@ -482,6 +503,8 @@ function saveSplit(){
     .map(function(r){return {wo:fullWo(r.wo),ply:+r.ply,kg:Number(r.kg)}});
   if(rows.length<2){toast("Give at least 2 rows (job, layer, kg)","bad");return}
   if(rows.some(function(r){return !r.wo||!(r.kg>0)})){toast("Each row needs job no and kg","bad");return}
+  var ek=reelKg(SPLIT_REEL), tot=rows.reduce(function(a,r){return a+r.kg},0);
+  if(ek!=null&&tot>ek+0.5){toast("Split total "+kg(tot)+" kg is more than reel ERP kg "+kg(ek)+". Booked job = ERP kg minus other rows.","bad");spInfo();return}
   var v=mgrVals(); if(!v)return;
   call("splitSet",[SPLIT_REEL,rows,v.n,v.p],function(r){
     if(r&&r.ok){toast(r.msg,"ok"); SPLIT_OPEN=false; loadSplits()} else {toast((r&&r.msg)||"Failed","bad"); var p=$("mgPin"); if(p)p.value=""} });
