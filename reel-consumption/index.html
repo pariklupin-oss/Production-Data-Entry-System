@@ -147,7 +147,9 @@
       <div class="mut" style="margin-top:8px">Wrong ply?
         <button class="sec" onclick="setPly(3)">3 ply</button>
         <button class="sec" onclick="setPly(5)">5 ply</button></div>
+      <div id="totBox" style="margin-top:10px"></div>
       <div id="mergeBox" style="margin-top:10px"></div>
+      <div id="splitBox" style="margin-top:10px"></div>
       <div id="erpBox" style="margin-top:10px"></div>
     </div>
     <div class="steps">
@@ -233,13 +235,16 @@ var API={
       jobs.push({wo:d["WO No"],pp:pp,customer:d["Customer"]||"",model:d["Model Name"]||"",item:d["Item Code"]||"",
         qty:d["Plan Qty"]||"",date:fDate(dt),ply:plyCount(d["Model Name"]),reels:0,sum:null})}
     if(jobs.length){var pps=jobs.map(function(j){return j.pp});
-      try{ var s=await sb("rc_job_summary",{p_pps:pps})||{};
-        jobs.forEach(function(j){j.sum=s[j.pp]||null; j.reels=j.sum?j.sum.reels:0}) }
-      catch(e){ var c=await sb("rc_reel_counts",{p_pps:pps})||{}; jobs.forEach(function(j){j.reels=c[j.pp]||0}) }
-      // ek call: merge info + ERP reel-wise rows (ERP done) — SQL 16; na ho to SQL 15 wali call
-      var wos=jobs.map(function(j){return j.wo}), m=null;
-      try{ m=await sb("rc_job_extra",{p_pps:pps,p_wos:wos}) }
-      catch(e){ try{ m=await sb("rc_job_merges",{p_pps:pps,p_wos:wos}) }catch(e2){ m=null } }
+      // dono calls ek saath (pehle ek ke baad ek chalti thi, isliye job list der se aati thi)
+      var wos=jobs.map(function(j){return j.wo});
+      var pSum=sb("rc_job_summary",{p_pps:pps}).then(function(s){return {s:s||{}}})
+        .catch(function(){return sb("rc_reel_counts",{p_pps:pps}).then(function(c){return {c:c||{}}})});
+      // merge info + ERP reel-wise rows (ERP done) — SQL 16; na ho to SQL 15 wali call
+      var pExtra=sb("rc_job_extra",{p_pps:pps,p_wos:wos})
+        .catch(function(){return sb("rc_job_merges",{p_pps:pps,p_wos:wos}).catch(function(){return null})});
+      var both=await Promise.all([pSum,pExtra]), m=both[1];
+      if(both[0].s){ var s=both[0].s; jobs.forEach(function(j){j.sum=s[j.pp]||null; j.reels=j.sum?j.sum.reels:0}) }
+      else { var c=both[0].c; jobs.forEach(function(j){j.reels=c[j.pp]||0}) }
       if(m){ ERP_SYNC=m.erpSyncedAt||ERP_SYNC;
         jobs.forEach(function(j){j.merge=(m.into||{})[j.pp]||null; j.under=(m.under||{})[j.wo]||null; j.erp=(m.erp||{})[j.pp]||null}) }}
     return jobs},
@@ -262,7 +267,10 @@ var API={
   auditSave:function(p){return sb("rc_audit_save",{p:p})},
   auditList:function(f,t,s,q){return sb("rc_audit_list",{p_from:f||null,p_to:t||null,p_status:s||null,p_q:q||null})},
   auditReconcile:function(f,t,l){return sb("rc_audit_reconcile",{p_from:f||null,p_to:t||null,p_loc:l||null})},
-  daily:function(d){return sb("rc_daily_report",{p_day:d||null})}
+  daily:function(d){return sb("rc_daily_report",{p_day:d||null})},
+  splitList:function(wo){return sb("rc_split_list",{p_wo:wo})},
+  splitSet:function(reel,rows,n,p){return sb("rc_split_set",{p_reel:reel,p_rows:rows,p_name:n,p_pin:p,p_src:"app"})},
+  splitClear:function(reel,n,p){return sb("rc_split_clear",{p_reel:reel,p_name:n,p_pin:p})}
 };
 function call(fn,args,cb){busy=true;
   Promise.resolve().then(function(){return API[fn].apply(null,args)})
@@ -325,8 +333,9 @@ function openJob(pp){
   if(!opName()){toast("First enter your name at the top","bad");$("op").focus();return}
   $("jSub").textContent=job.customer+" | "+job.model+" | Qty "+job.qty;
   $("listView").style.display="none"; $("jobView").style.display="block";
-  ENTRIES=[]; found=null; activePly=0; $("slots").innerHTML='<div class="card mut">Loading...</div>';
-  MERGE_OPEN=false; drawMerge(); drawErpBox();
+  ENTRIES=[]; ERP_JOB=null; found=null; activePly=0; REEL_Q=""; $("slots").innerHTML='<div class="card mut">Loading...</div>';
+  $("totBox").innerHTML="";
+  MERGE_OPEN=false; drawMerge(); drawErpBox(); SPLIT_OPEN=false; SPLITS=[]; loadSplits();
   call("getEntries",[job.pp],function(list){ENTRIES=list; autoStep(); draw()});
 }
 
@@ -339,13 +348,98 @@ function drawErpBox(){
   API.jobReels(job.wo).then(function(r){
     if(job!==me) return;
     var rows=((r&&r.reels)||[]).filter(function(x){return x.status==="In ERP"});
+    ERP_JOB={rows:rows,start:Number(r.totalStart)||0,end:Number(r.totalEnd)||0,kg:Number(r.totalKg)||0}; drawTotals();
     var warn=job.erp.erpOnly>0?'<div style="color:#ffd58a;margin:4px 0">&#9888; Is job ki consumption ERP me pehle se hai &mdash; double entry na karein.</div>':'';
     b.innerHTML='<div style="border:1px solid #1f4f80;border-radius:10px;padding:8px 10px;background:#0d2238">'+
       '<span class="pill erpd">ERP done</span> <b>'+rows.length+' reel'+(rows.length===1?'':'s')+' in ERP</b> <span class="mut">&middot; '+tn((Number(r.totalKg)||0)/1000)+' t'+
       (ERP_SYNC?' &middot; ERP synced '+esc(ERP_SYNC):'')+'</span>'+warn+
       rows.map(function(x){return '<div style="padding:5px 0;border-top:1px solid #1f3a55">Ply '+esc(x.ply||"-")+' &middot; <b>Reel '+esc(x.reelNo)+'</b> <span class="mut">mill '+esc(x.millNo||"-")+
-        ' &middot; '+esc(x.gsm)+'/'+esc(x.bf)+'/'+esc(x.size)+' &middot; '+esc(x.date||"")+'</span> &middot; <b>'+kg(x.kg)+' kg</b></div>'}).join("")+'</div>';
+        ' &middot; '+esc(x.gsm)+'/'+esc(x.bf)+'/'+esc(x.size)+' &middot; '+esc(x.date||"")+'</span>'+(x.current!=null?' <span class="mut">&middot; '+kg(x.current)+' &rarr; '+kg(x.balance)+'</span>':'')+' &middot; <b>'+kg(x.kg)+' kg</b></div>'}).join("")+'</div>';
   }).catch(function(e){ if(job===me) b.innerHTML='<span class="mut">ERP reels: '+esc(e&&e.message?e.message:String(e))+'</span>' });
+}
+
+/* ---------- Totals row: Actual wt / Consumption / Balance wt (paper ki post production sheet se milan) ----------
+   App me reels hon to unka jod (sirf jinka weight bhara hai); warna ERP wali reels ka jod. */
+var ERP_JOB=null;
+function drawTotals(){
+  var b=$("totBox"); if(!b||!job) return;
+  var act=0,cons=0,bal=0,n=0,pend=0,pendWt=0,src="";
+  if(ENTRIES.length){ src="App";
+    ENTRIES.forEach(function(e){
+      if(e.erpStatus==="Loaded"||e.balanceWt==null||e.balanceWt===""){pend++; pendWt+=Number(e.currentWt)||0; return}
+      n++; act+=Number(e.currentWt)||0; cons+=Number(e.consumedWt)||0; bal+=Number(e.balanceWt)||0 });
+  } else if(ERP_JOB&&ERP_JOB.rows.length){ src="ERP"; n=ERP_JOB.rows.length; act=ERP_JOB.start; cons=ERP_JOB.kg; bal=ERP_JOB.end }
+  if(!n&&!pend){ b.innerHTML=""; return }
+  var cell=function(l,v){return '<div style="flex:1;text-align:center"><div class="mut" style="font-size:12px">'+l+'</div><div style="font-size:20px;font-weight:800">'+kg(v)+'</div></div>'};
+  b.innerHTML='<div style="border:1px solid #2b6b4f;border-radius:10px;padding:8px 6px;background:#0f2a20">'+
+    '<div class="row" style="gap:4px">'+cell("Total Actual wt",act)+cell("Consumption",cons)+cell("Balance wt",bal)+'</div>'+
+    '<div class="mut" style="text-align:center;font-size:12px;margin-top:4px">'+n+' reel'+(n===1?'':'s')+' &middot; kg &middot; from '+src+
+    (pend?' &middot; <span style="color:#ffd58a">'+pend+' reel'+(pend===1?'':'s')+' weight pending ('+kg(pendWt)+' kg loaded, not in total)</span>':'')+'</div></div>';
+}
+
+/* ---------- Reel split: ek reel ka kg kai job cards / layer me (sirf app & report; ERP me kuch nahi jaata).
+   Table rc_reel_split, RPC rc_split_set / rc_split_clear / rc_split_list. Approver naam + PIN. ---------- */
+var SPLIT_OPEN=false, SPLITS=[], SPLIT_ROWS=[];
+function loadSplits(){ var me=job;
+  API.splitList(job.wo).then(function(r){ if(job!==me)return; SPLITS=r||[]; drawSplit() })
+    .catch(function(){ if(job===me){SPLITS=[]; drawSplit()} }) }
+function jobReelNos(){ var s={};
+  ENTRIES.forEach(function(e){s[e.reelNo]=1}); if(ERP_JOB) ERP_JOB.rows.forEach(function(x){s[x.reelNo]=1});
+  return Object.keys(s) }
+function fullWo(v){ v=String(v||"").trim(); if(!v) return "";
+  if(v.indexOf("/")>=0) return v;
+  var hit=JOBS.filter(function(j){return String(j.wo).slice(-v.length)===v||String(j.wo).slice(-4)===("000"+v).slice(-4)});
+  if(hit.length) return hit[0].wo;
+  var m=String(job.wo).match(/^(.*\/)\d+$/); return m?m[1]+("000"+v).slice(-4):v }
+function splitRowHtml(r,i){
+  return '<div class="row" style="margin-top:6px;gap:4px">'+
+    '<input id="spW'+i+'" placeholder="Job no (e.g. 0455)" value="'+esc(r.wo)+'" style="flex:2;min-width:0">'+
+    '<select id="spP'+i+'" style="flex:1;min-width:0">'+[1,2,3,4,5].map(function(p){return '<option value="'+p+'"'+(+r.ply===p?' selected':'')+'>Layer '+p+'</option>'}).join("")+'</select>'+
+    '<input id="spK'+i+'" inputmode="decimal" placeholder="kg" value="'+esc(r.kg)+'" style="flex:1;min-width:0"></div>' }
+function readSplitRows(){ SPLIT_ROWS=SPLIT_ROWS.map(function(r,i){
+  return {wo:($("spW"+i)||{}).value||"",ply:($("spP"+i)||{}).value||r.ply,kg:($("spK"+i)||{}).value||""}}) }
+function drawSplit(){
+  var b=$("splitBox"); if(!b||!job) return;
+  var byReel={}; SPLITS.forEach(function(s){(byReel[s.reel_no]=byReel[s.reel_no]||[]).push(s)});
+  var list=Object.keys(byReel).map(function(rn){var rs=byReel[rn], tot=rs.reduce(function(a,s){return a+Number(s.kg)},0);
+    return '<div style="padding:4px 0;border-top:1px solid #3b2a5c"><b>Reel '+esc(rn)+'</b> <span class="mut">'+kg(tot)+' kg split'+
+      (rs[0].erp_kg!=null?' &middot; ERP '+kg(rs[0].erp_kg)+' kg':'')+'</span><br>'+
+      rs.map(function(s){var me=s.wo_no===job.wo;return '<span class="pill '+(me?'merged':'')+'" style="margin:2px 2px 0 0">'+esc(s.wo_no)+' &middot; L'+s.ply_no+' &middot; '+kg(s.kg)+' kg</span>'}).join("")+
+      ' <button class="sec" style="padding:3px 8px;font-size:12px" onclick="openSplit(\''+esc(rn)+'\')">Edit</button></div>'}).join("");
+  var head=list?'<div style="border:1px solid #3b2a5c;border-radius:10px;padding:6px 10px;background:#1c1530"><b>Reel split</b> <span class="mut">(app &amp; report only, not ERP)</span>'+list+'</div>':'';
+  if(!SPLIT_OPEN){ b.innerHTML=head+'<button class="sec" style="margin-top:6px" onclick="openSplit(\'\')">Split reel&hellip;</button>'; return }
+  var opts=jobReelNos().map(function(r){return '<option value="'+esc(r)+'">'}).join("");
+  b.innerHTML=head+'<div style="margin-top:6px;border:1px solid #3b2a5c;border-radius:10px;padding:8px 10px">'+
+    '<div class="mut">One reel used in more than one job card. Enter each part: job, layer, kg.</div>'+
+    '<input id="spReel" list="spReels" inputmode="numeric" placeholder="Reel No" value="'+esc(SPLIT_REEL)+'" style="width:100%;margin-top:6px"><datalist id="spReels">'+opts+'</datalist>'+
+    SPLIT_ROWS.map(splitRowHtml).join("")+
+    '<div class="row" style="margin-top:6px"><button class="sec" onclick="readSplitRows();SPLIT_ROWS.push({wo:\'\',ply:1,kg:\'\'});drawSplit()">+ Row</button>'+
+    '</div>'+
+    mgrInputs()+'<div class="row" style="margin-top:6px;flex-wrap:wrap"><button onclick="saveSplit()">Save split</button>'+
+    (byReel[SPLIT_REEL]?' <button class="sec" onclick="clearSplit()">Remove split</button>':'')+
+    ' <button class="sec" onclick="SPLIT_OPEN=false;drawSplit()">Cancel</button></div></div>';
+}
+var SPLIT_REEL="";
+function openSplit(rn){
+  SPLIT_REEL=rn||""; var cur=SPLITS.filter(function(s){return s.reel_no===rn});
+  SPLIT_ROWS=cur.length?cur.map(function(s){return {wo:s.wo_no,ply:s.ply_no,kg:s.kg}})
+    :[{wo:job.wo,ply:1,kg:""},{wo:"",ply:1,kg:""},{wo:"",ply:1,kg:""}];
+  SPLIT_OPEN=true; MERGE_OPEN=false; drawMerge(); drawSplit() }
+function saveSplit(){
+  if(busy)return; SPLIT_REEL=$("spReel").value.trim(); readSplitRows();
+  if(!SPLIT_REEL){toast("Enter reel no","bad");$("spReel").focus();return}
+  var rows=SPLIT_ROWS.filter(function(r){return String(r.wo).trim()||String(r.kg).trim()})
+    .map(function(r){return {wo:fullWo(r.wo),ply:+r.ply,kg:Number(r.kg)}});
+  if(rows.length<2){toast("Give at least 2 rows (job, layer, kg)","bad");return}
+  if(rows.some(function(r){return !r.wo||!(r.kg>0)})){toast("Each row needs job no and kg","bad");return}
+  var v=mgrVals(); if(!v)return;
+  call("splitSet",[SPLIT_REEL,rows,v.n,v.p],function(r){
+    if(r&&r.ok){toast(r.msg,"ok"); SPLIT_OPEN=false; loadSplits()} else {toast((r&&r.msg)||"Failed","bad"); var p=$("mgPin"); if(p)p.value=""} });
+}
+function clearSplit(){
+  if(busy||!SPLIT_REEL||!confirm("Remove split of reel "+SPLIT_REEL+"?"))return; var v=mgrVals(); if(!v)return;
+  call("splitClear",[SPLIT_REEL,v.n,v.p],function(r){
+    if(r&&r.ok){toast(r.msg||"Split removed","ok"); SPLIT_OPEN=false; loadSplits()} else {toast((r&&r.msg)||"Failed","bad"); var p=$("mgPin"); if(p)p.value=""} });
 }
 
 /* ---------- Job merge (sirf app/report me dikhane ke liye; ERP me kuch nahi jaata). Approver naam + PIN. ---------- */
@@ -360,11 +454,11 @@ function drawMerge(){
   if(job.merge){
     b.innerHTML='<span class="pill merged">Merged &rarr; '+esc(job.merge.mainWo)+'</span> <span class="mut">by '+esc(job.merge.by||"")+' &middot; '+esc(job.merge.at||"")+'</span>'+
       (MERGE_OPEN?'<div style="margin-top:6px">'+mgrInputs()+'<div class="row" style="margin-top:6px"><button onclick="doUnmerge()">Unmerge</button> <button class="sec" onclick="MERGE_OPEN=false;drawMerge()">Cancel</button></div></div>'
-        :' <button class="sec" onclick="MERGE_OPEN=true;drawMerge()">Unmerge</button>');
+        :' <button class="sec" onclick="MERGE_OPEN=true;SPLIT_OPEN=false;drawSplit();drawMerge()">Unmerge</button>');
     return;
   }
   if(job.under&&job.under.length){ b.innerHTML='<span class="mut">Merged under this job: </span><span class="pill merged">'+job.under.map(esc).join(", ")+'</span>'; return }
-  if(!MERGE_OPEN){ b.innerHTML='<button class="sec" onclick="MERGE_OPEN=true;drawMerge()">Merge with job&hellip;</button>'; return }
+  if(!MERGE_OPEN){ b.innerHTML='<button class="sec" onclick="MERGE_OPEN=true;SPLIT_OPEN=false;drawSplit();drawMerge()">Merge with job&hellip;</button>'; return }
   var opts=JOBS.filter(function(j){return j.pp!==job.pp&&j.wo!==job.wo&&!j.merge})
     .map(function(j){return '<option value="'+esc(j.wo)+'">'+esc(j.wo)+' &middot; '+esc(j.customer)+'</option>'}).join("");
   b.innerHTML='<div class="mut">Merge <b>'+esc(job.wo)+'</b> into main WO (only shown in app & report, nothing goes to ERP):</div>'+
@@ -867,8 +961,10 @@ function draw(){
     if(act) html+=finder();
     html+='</div>';
   }
+  var hadFocus=document.activeElement&&document.activeElement.id==="reelIn";
   $("slots").innerHTML=html;
-  if(step===1 && activePly && !found){var i=$("reelIn"); if(i) i.focus()}
+  if(step===1 && activePly && (!found||hadFocus)){var i=$("reelIn"); if(i){ i.focus(); try{i.setSelectionRange(i.value.length,i.value.length)}catch(e){} }}
+  drawTotals();
 }
 /* QC reel tag: ERP me abhi bhi Hold (qcErpHold) ya pass ho chuki */
 function qcTag(e){
@@ -901,8 +997,8 @@ function reelCard(e){
     (e.erpNote&&!wait?' &middot; '+esc(e.erpNote):'')+'</div></div>';
 }
 function finder(){
-  var h='<div class="row" style="margin-top:8px"><input id="reelIn" inputmode="numeric" placeholder="Reel No or Mill No" '+
-        'onkeydown="if(event.key===\'Enter\')findReel()"><button onclick="findReel()">Search</button>'+
+  var h='<div class="row" style="margin-top:8px"><input id="reelIn" inputmode="numeric" placeholder="Reel No or Mill No (auto search)" value="'+esc(REEL_Q)+'" '+
+        'oninput="autoFind(this.value)" onkeydown="if(event.key===\'Enter\')findReel()"><button class="sec" onclick="findReel()">Search</button>'+
         '<button class="sec" title="Scan QR / barcode" onclick="openScanner()">&#128247; Scan</button></div>'+
         (specOpen?'':'<div style="margin-top:6px"><button class="sec" style="width:100%" onclick="specToggle()">Search by GSM / BF / Size / Shade / Weight</button></div>')+
         specPanel();
@@ -924,12 +1020,22 @@ function finder(){
   }
   return h;
 }
-function pickPly(p){ activePly=p; found=null; draw() }
+function pickPly(p){ activePly=p; found=null; REEL_Q=""; draw() }
+/* Reel no / mill no type karte hi apne-aap search (5+ ank, typing rukne ke 0.7 sec baad) */
+var REEL_Q="", AUTO_T=null, LAST_Q="";
+function autoFind(v){
+  REEL_Q=v; clearTimeout(AUTO_T); v=String(v||"").trim();
+  if(!/^\d{5,}$/.test(v)) return;
+  AUTO_T=setTimeout(function(){ var i=$("reelIn"); if(!i||i.value.trim()!==v||v===LAST_Q) return; findReel() },700);
+}
 function findReel(){
-  var v=$("reelIn").value.trim(); if(!v||busy)return;
+  var i0=$("reelIn"); var v=(i0?i0.value:REEL_Q).trim(); if(!v)return;
+  if(busy){ clearTimeout(AUTO_T); AUTO_T=setTimeout(function(){autoFind(v)},400); return }
+  REEL_Q=v; LAST_Q=v;
   call("lookupReel",[v],function(r){
+    var i=$("reelIn"); if(i&&i.value.trim()!==v) return;   // user ne beech me number badal diya
     if(!r.ok) found={err:r.msg}; else if(r.reels.length>1) found={multi:r.reels}; else found={reel:r.reels[0]};
-    draw(); if(found.err){var i=$("reelIn"); if(i){i.value=v;i.select()}}
+    draw();
   });
 }
 function chooseReel(i){ found={reel:found.multi[i]}; draw() }
@@ -938,7 +1044,9 @@ function loadIt(){
   if(job.erp&&job.erp.erpOnly>0&&!confirm("⚠ Is job ki consumption ERP me pehle se hai ("+job.erp.erpOnly+" reel ERP me, app se nahi). Double entry na karein.\n\nPhir bhi ye reel load karni hai?"))return;
   call("loadReel",[{wo:job.wo,pp:job.pp,customer:job.customer,item:job.item,date:job.date,
      plyCount:job.ply,plyNo:activePly,reelNo:found.reel.reelNo,operator:opName()}],
-    function(list){ ENTRIES=list; toast("Reel loaded on ply "+activePly,"ok"); found=null; activePly=0; autoStep(); draw() });
+    // Load ke baad "1. Load reel" par hi raho (weight baad me "2. Enter weight" se); agle khali ply ka search khul jaye
+    function(list){ ENTRIES=list; toast("Reel loaded on ply "+activePly,"ok"); found=null; REEL_Q=""; LAST_Q="";
+      step=1; activePly=nextEmptyPly(); draw() });
 }
 function finish(id){
   var v=$("bal_"+id).value.trim();
