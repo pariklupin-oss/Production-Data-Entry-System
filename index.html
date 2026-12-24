@@ -93,7 +93,7 @@ input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}i
 </form><div class="sec" id="recent"><h3><i style="background:#2f7df6">🕘</i>Entries of the last 7 days</h3><div id="recentlist" class="muted">Loading…</div></div></section>
 <section id="statusview" class="hidden panel"><h2 class="ptitle">📊 Job status (ERP)</h2>
 <div class="searchbox"><span>🔍</span><input id="ssearch" placeholder="Type JC / WO / customer / PP and press Enter" enterkeyhint="search"></div>
-<div style="display:flex;gap:8px;margin-bottom:10px"><button type="button" class="ghost" id="sprob" style="flex:1">⚠️ Rows needing attention</button><button type="button" class="ghost" id="shold" style="flex:1">⏸ Hold jobs</button><button type="button" class="ghost" id="smgr" style="flex:1">🔑 Manager</button></div>
+<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px"><button type="button" class="ghost" id="sprob" style="flex:1">⚠️ Rows needing attention</button><button type="button" class="ghost" id="shold" style="flex:1">⏸ Hold jobs</button><button type="button" class="ghost" id="sclose" style="flex:1">✅ Close jobs</button><button type="button" class="ghost" id="smgr" style="flex:1">🔑 Manager</button></div>
 <div id="smgrbar" class="status hidden"></div><div id="slist" class="muted">Search a JC or WO, or tap "Rows needing attention".</div></section></main>
 <dialog id="fixdialog"><div class="dhead"><h2>✏️ Correct entry (Manager)</h2><button type="button" id="fxclose" aria-label="Close">✕</button></div><p id="fxdetail" style="margin:0;padding:12px 16px;background:#fff;font-size:13px;font-weight:600;color:var(--p1)"></p>
 <form id="fixform"><div class="dbody"><div id="fxerror" class="status error hidden"></div><div class="sec"><div class="grid">
@@ -318,6 +318,24 @@ $('shold').onclick=async()=>{stLast=$('shold').onclick;const L=$('slist');L.text
   for(const h of rows){const c=el('div','wo');c.append(el('h3','',h.wo+' · JC '+(h.jc||'')),el('div','muted',(h.customer||'')+' · '+(h.model||h.item||'')),
     el('div','muted','Plan '+(h.plan||'—')+(h.date?' · plan date '+h.date:'')+' · held by '+(h.by||'')+' on '+(h.at||'')+(h.erpClosed?' · 🔒 closed in ERP':'')),el('div','rm','Reason: '+(h.reason||'')));
    if(MGR){const bt=el('div','btns'),b=el('button','ghost','▶ Open job (show in Job cards)');b.type='button';b.onclick=()=>holdAct(h.wo,'REOPEN');bt.append(b);c.append(bt)}
+   L.append(c)}}catch(e){L.textContent=e.message}};
+/* 24-12-2026: Close jobs — open WOs whose every process has production; manager closes them (ERP Short Close by the Admin PC WO worker) */
+$('sclose').onclick=async()=>{stLast=$('sclose').onclick;const L=$('slist');L.textContent='Loading…';
+ const nf=v=>Number(v||0).toLocaleString('en-IN'),tc=s=>String(s||'').toLowerCase().replace(/\b\w/g,c=>c.toUpperCase());
+ try{const rows=await sb('pv3_close_candidates',{})||[];L.replaceChildren();
+  L.append(el('div','kind','✅ Open jobs with all processes done — '+rows.length+(MGR?'':' (turn on 🔑 Manager to close them)')));
+  L.append(el('div','muted','Only jobs where every process has production. Close = Short Close in ERP at the qty made; the job then leaves Job cards. Half-done jobs are not listed.'));
+  if(!rows.length){L.append(el('div','muted','No job to close.'));return}
+  for(const h of rows){const c=el('div','wo');c.append(el('h3','',h.wo+' · JC '+(h.jc||'')),el('div','muted',(h.customer||'')+' · '+(h.item||'')),
+    el('div','muted','Plan '+nf(h.plan)+' · last process '+nf(h.last_qty)+(h.date?' · plan date '+h.date:'')),
+    el('div','muted',(h.procs||[]).map(p=>tc(p.process)+' '+nf(p.qty)).join(' → ')));
+   if(h.pend>0)c.append(el('div','rm','⏳ '+h.pend+' entry(s) still going to ERP — it closes after they reach ERP.'));
+   const q=h.req;
+   if(q&&q.state==='CLOSE_REQ'){c.append(el('div','rm','🔒 Close asked by '+(q.by||'')+' ('+(q.at||'')+'). The Admin PC closes it in ERP in a few minutes.'));
+    if(MGR){const bt=el('div','btns'),b=el('button','ghost','↩ Cancel close');b.type='button';b.onclick=async()=>{try{const r=await sb('pv3_mgr_wo_close_cancel',{p_pin:MGR.pin,p_wo:h.wo,p_by:MGR.name});message(r.message,'success');stRedraw()}catch(e){message(e.message,'error')}};bt.append(b);c.append(bt)}}
+   else if(MGR){const bt=el('div','btns'),b=el('button','ghost','🔒 Close job in ERP');b.type='button';
+    b.onclick=async()=>{if(!confirm('Close WO '+h.wo+' (JC '+(h.jc||'')+') in ERP at the qty made?\nPlan '+nf(h.plan)+' · made '+nf(h.last_qty)+'.\nIt will be Short Closed in ERP and removed from Job cards.'))return;
+     try{const r=await sb('pv3_mgr_wo_close',{p_pin:MGR.pin,p_wo:h.wo,p_by:MGR.name,p_reason:'closed from Close jobs list'});message(r.message,'success');stRedraw()}catch(e){message(e.message,'error')}};bt.append(b);c.append(bt)}
    L.append(c)}}catch(e){L.textContent=e.message}};
 function stRedraw(){if(stLast)stLast()}
 async function stSearch(){const q=$('ssearch').value.trim();if(q.length<2){message('Type at least 2 characters.','error');return}
