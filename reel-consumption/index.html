@@ -254,6 +254,8 @@ var API={
   lookupReel:function(v){return sb("rc_lookup_reel",{p_value:v})},
   loadReel:function(e){return sb("rc_load_reel",{p:e})},
   finishReel:function(id,pp,b,op){return sb("rc_finish_reel",{p_id:id,p_pp:pp,p_balance:Number(b),p_operator:op})},
+  overrideList:function(pp){return sb("rc_override_list",{p_pp:pp})},
+  overrideRequest:function(id,pp,b,n,p){return sb("rc_override_request",{p_id:id,p_pp:pp,p_balance:Number(b),p_name:n,p_pin:p})},
   deleteEntry:function(id,pp){return sb("rc_delete_entry",{p_id:id,p_pp:pp})},
   statusList:function(){return sb("rc_status_list",{p_days:2})},
   approveHold:function(ids,pin,mgr){return sb("rc_approve_hold",{p_ids:ids,p_pin:pin,p_manager:mgr})},
@@ -338,6 +340,7 @@ function openJob(pp){
   ENTRIES=[]; ERP_JOB=null; PRINT_INFO={}; PRINT_KEY=""; found=null; activePly=0; REEL_Q=""; $("slots").innerHTML='<div class="card mut">Loading...</div>';
   $("totBox").innerHTML="";
   MERGE_OPEN=false; drawMerge(); drawErpBox(); SPLIT_OPEN=false; SPLITS=[]; loadSplits();
+  OVR={}; OVR_OPEN=""; loadOverrides();
   call("getEntries",[job.pp],function(list){ENTRIES=list; autoStep(); draw()});
 }
 
@@ -491,7 +494,9 @@ function drawSplit(){
 }
 function spReelChg(){ var k=reelKg(($("spReel")||{}).value); if(k!=null&&!SP_R0_MANUAL) spAuto(1); else spInfo() }
 var SPLIT_REEL="";
+function closeOverride(){ if(OVR_OPEN){ OVR_OPEN=""; draw() } }
 function openSplit(rn){
+  closeOverride();
   SPLIT_REEL=rn||""; var cur=SPLITS.filter(function(s){return s.reel_no===rn});
   SPLIT_ROWS=cur.length?cur.map(function(s){return {wo:s.wo_no,ply:s.ply_no,kg:s.kg}})
     :[{wo:job.wo,ply:1,kg:(reelKg(rn)!=null?reelKg(rn):"")},{wo:"",ply:1,kg:""},{wo:"",ply:1,kg:""}];
@@ -527,11 +532,11 @@ function drawMerge(){
   if(job.merge){
     b.innerHTML='<span class="pill merged">Merged &rarr; '+esc(job.merge.mainWo)+'</span> <span class="mut">by '+esc(job.merge.by||"")+' &middot; '+esc(job.merge.at||"")+'</span>'+
       (MERGE_OPEN?'<div style="margin-top:6px">'+mgrInputs()+'<div class="row" style="margin-top:6px"><button onclick="doUnmerge()">Unmerge</button> <button class="sec" onclick="MERGE_OPEN=false;drawMerge()">Cancel</button></div></div>'
-        :' <button class="sec" onclick="MERGE_OPEN=true;SPLIT_OPEN=false;drawSplit();drawMerge()">Unmerge</button>');
+        :' <button class="sec" onclick="closeOverride();MERGE_OPEN=true;SPLIT_OPEN=false;drawSplit();drawMerge()">Unmerge</button>');
     return;
   }
   if(job.under&&job.under.length){ b.innerHTML='<span class="mut">Merged under this job: </span><span class="pill merged">'+job.under.map(esc).join(", ")+'</span>'; return }
-  if(!MERGE_OPEN){ b.innerHTML='<button class="sec" onclick="MERGE_OPEN=true;SPLIT_OPEN=false;drawSplit();drawMerge()">Merge with job&hellip;</button>'; return }
+  if(!MERGE_OPEN){ b.innerHTML='<button class="sec" onclick="closeOverride();MERGE_OPEN=true;SPLIT_OPEN=false;drawSplit();drawMerge()">Merge with job&hellip;</button>'; return }
   var opts=JOBS.filter(function(j){return j.pp!==job.pp&&j.wo!==job.wo&&!j.merge})
     .map(function(j){return '<option value="'+esc(j.wo)+'">'+esc(j.wo)+' &middot; '+esc(j.customer)+'</option>'}).join("");
   b.innerHTML='<div class="mut">Merge <b>'+esc(job.wo)+'</b> into main WO (only shown in app & report, nothing goes to ERP):</div>'+
@@ -1050,7 +1055,7 @@ function reelCard(e){
     qcTag(e)+'<br>'+
     '<span class="mut">'+spec+' &middot; at loading '+e.currentWt+' kg</span></div>';
   if(e.erpStatus==="Submitted") return '<div class="reel">'+head+'<span class="pill ok">In ERP</span></div>'+
-     '<div class="mut">Balance '+e.balanceWt+' kg &middot; Consumed '+e.consumedWt+' kg</div>'+stickerBtn(e.reelNo,e.balanceWt)+'</div>';
+     '<div class="mut">Balance '+e.balanceWt+' kg &middot; Consumed '+e.consumedWt+' kg</div>'+overrideBox(e)+stickerBtn(e.reelNo,e.balanceWt)+'</div>';
   var del='<button class="del" onclick="delEntry(\''+esc(e.id)+'\')" title="Remove">&#10005;</button>';
   if(e.erpStatus==="Loaded"){
     if(step===1) return '<div class="reel">'+head+'<span class="pill warn">Loaded</span>'+del+'</div></div>';
@@ -1068,6 +1073,32 @@ function reelCard(e){
   return '<div class="reel">'+head+st+del+'</div><div class="mut">Balance '+e.balanceWt+' kg &middot; <b>Consumed '+e.consumedWt+' kg</b>'+
     (e.qcApprovedBy?' &middot; approved by '+esc(e.qcApprovedBy):'')+
     (e.erpNote&&!wait?' &middot; '+esc(e.erpNote):'')+'</div>'+stickerBtn(e.reelNo,e.balanceWt,true)+'</div>';
+}
+/* ---------- Override: balance of a reel already in ERP. The PC script changes the same ERP line, then this entry is updated. ---------- */
+var OVR={}, OVR_OPEN="";
+function loadOverrides(){ var me=job;
+  API.overrideList(job.pp).then(function(l){ if(job!==me)return; OVR={}; (l||[]).forEach(function(o){OVR[o.entryId]=o}); if(!OVR_OPEN&&ENTRIES.length&&!activePly)draw() }).catch(function(){}) }
+function overrideBox(e){
+  var o=OVR[e.id], h="";
+  if(o&&(o.status==="Queued"||o.status==="Saving")) return '<div style="margin-top:6px"><span class="pill warn">Override waiting for ERP: balance '+esc(o.newBalance)+' kg (by '+esc(o.by)+')</span></div>';
+  if(o&&o.status==="Check ERP") h='<div style="margin-top:6px"><span class="pill bad">Override to '+esc(o.newBalance)+' kg not confirmed</span> <span class="mut">'+esc(o.note)+'</span></div>';
+  if(o&&o.status==="Done") h='<div class="mut" style="margin-top:4px">Balance overridden: '+esc(o.oldBalance)+' &rarr; '+esc(o.newBalance)+' kg by '+esc(o.by)+'</div>';
+  if(OVR_OPEN!==e.id) return h+'<button class="sec" style="margin-top:6px" onclick="openOverride(\''+esc(e.id)+'\')">Override balance</button>';
+  return h+'<div style="margin-top:8px"><input id="ovBal" inputmode="decimal" placeholder="Correct balance kg (0 to '+esc(e.currentWt)+')" style="width:100%">'+
+    mgrInputs()+'<div class="row" style="margin-top:6px"><button onclick="saveOverride()">Send to ERP</button><button class="sec" onclick="openOverride(\'\')">Cancel</button></div></div>';
+}
+function openOverride(id){ if(busy)return; OVR_OPEN=id; activePly=0;
+  if(id){ MERGE_OPEN=false; SPLIT_OPEN=false; drawMerge(); drawSplit() }   // same approver name + PIN boxes
+  draw(); if(id&&$("ovBal"))$("ovBal").focus() }
+function saveOverride(){
+  if(busy)return; var e=ENTRIES.filter(function(x){return x.id===OVR_OPEN})[0]; if(!e)return;
+  var v=$("ovBal").value.trim(), n=Number(v);
+  if(!/^\d+(\.\d+)?$/.test(v)||n>Number(e.currentWt)){toast("Balance must be between 0 and "+e.currentWt+" kg","bad");$("ovBal").focus();return}
+  if(n===Number(e.balanceWt)){toast("Balance is already "+e.balanceWt+" kg","bad");return}
+  var m=mgrVals(); if(!m)return;
+  if(!confirm("Reel "+e.reelNo+"\nBalance: "+e.balanceWt+" -> "+n+" kg\nConsumed: "+e.consumedWt+" -> "+Math.round((e.currentWt-n)*100)/100+" kg\n\nChange this in ERP?"))return;
+  call("overrideRequest",[e.id,job.pp,n,m.n,m.p],function(r){
+    if(r&&r.ok){toast(r.msg,"ok"); OVR_OPEN=""; draw(); loadOverrides()} else {toast((r&&r.msg)||"Failed","bad"); var p=$("mgPin"); if(p)p.value=""} });
 }
 function finder(){
   var h='<div class="row" style="margin-top:8px"><input id="reelIn" inputmode="numeric" placeholder="Reel No or Mill No (auto search)" value="'+esc(REEL_Q)+'" '+
