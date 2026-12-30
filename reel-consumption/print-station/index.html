@@ -51,8 +51,8 @@
 <script>
 var SB_URL="https://axgyeppfrcmhwrpxztvv.supabase.co";
 var SB_KEY="sb_publishable_fVX7S1YB3Zank8FTUmlpXg_v0nkwLCT";   // publishable key only. Never a secret key.
-var VERSION=4;   // raise by 1 on every change: open stations notice it within 5 minutes and reload
-var EVERY=10000;
+var VERSION=5;   // raise by 1 on every change: open stations notice it within 5 minutes and reload
+var EVERY=20000;   // 30-12-2026: was 10 s; Supabase free-plan log quota
 var Q=new URLSearchParams(location.search), PC=(Q.get("pc")||"Office PC").slice(0,40), running=false, LOG=[], pendingDone=[], T0=Date.now();
 function $(i){return document.getElementById(i)}
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
